@@ -90,6 +90,8 @@ export interface Pipeline {
   responderSeen(userId: string, via: "reaction" | "voice", messageId?: string): void;
   /** The incident a voice conversation is about right now: the most recent open one. */
   currentIncident(): Incident | null;
+  /** The open incident's real links (alert, dashboard, records cited), for posting in chat; null if none is open. */
+  links(): { incident: Incident; lines: string[] } | null;
   /** Keeps a spoken exchange against the open incident (for its report); null if none is open. */
   recordVoiceTurn(turn: Turn): Incident | null;
   /**
@@ -429,6 +431,21 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         firstCheck ? `The current runbook says: ${sayable(firstCheck)} Details are in the channel.` : "No runbook check yet; details are in the channel.",
       );
       return { text: toAnswer(lines), spoken: spoken.join(" ") };
+    },
+
+    links() {
+      const incident = store.findLatestOpen();
+      if (!incident) return null;
+      const alert = store.alerts(incident.id)[0];
+      const stored = store.getBriefing(incident.id);
+      const briefing = stored ? (JSON.parse(stored) as Briefing) : null;
+      const lines: string[] = [];
+      if (alert?.generatorUrl) lines.push(`• Grafana alert: <${alert.generatorUrl}>`);
+      if (alert?.dashboardUrl) lines.push(`• Dashboard: <${alert.dashboardUrl}>`);
+      for (const source of briefing?.sources ?? []) {
+        if (source.url && /^https?:\/\//.test(source.url)) lines.push(`• ${source.tag} ${source.title}: <${source.url}>`);
+      }
+      return { incident, lines };
     },
 
     currentIncident() {

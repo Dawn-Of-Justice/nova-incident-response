@@ -78,7 +78,12 @@ export interface LiveTools {
   ask(question: string): Promise<string>;
   /** The runbook navigator: one step of the current runbook, and whether a walkthrough is still running */
   runbook?(action: RunbookAction): Promise<{ active: boolean; response: Record<string, unknown>; source?: string }>;
+  /** Posts what is better read than heard (links, the full answer with sources) in the chat; returns a note for Nova. */
+  share?(what: ShareKind, question: string, speaker: string | null): Promise<string>;
 }
+
+export const SHARE_KINDS = ["links", "details"] as const;
+export type ShareKind = (typeof SHARE_KINDS)[number];
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
 
@@ -92,6 +97,8 @@ What to say:
 - For anything about the incident, call get_incident_status first, with the question, and answer only from what it returns.
 - Never guess a cause. Say what the evidence establishes and what is still open.
 - Name sources by kind ("the alert", "the metrics"). Never read out tags like [Signal 1]; the full answer with sources is posted in the channel.
+- Never read out links, URLs, IDs, commands, queries or long numbers: they are useless when heard. When someone asks for a link (the alert, the dashboard, the runbook, a past incident), call share_in_chat with what "links". When someone asks for the details, the sources or "send me that", call share_in_chat with what "details" and their question. Then say in one short sentence that you posted it in the chat.
+- Say times as how long ago ("eight minutes ago") or how long ("for five minutes"), never as clock times or time zones.
 - For what the runbook says to check first, get_incident_status has it. To go through the runbook step by step, use runbook_step (below).
 - Be brief and calm, like a colleague: one to three short sentences. Say service names the way people do ("checkout API").
 - Answer in the language you are spoken to in.
@@ -113,6 +120,19 @@ const TOOLS: LiveConnectConfig["tools"] = [
           type: "object",
           properties: { question: { type: "string", description: "The question being asked, in the asker's words" } },
           required: ["question"],
+        },
+      },
+      {
+        name: "share_in_chat",
+        description:
+          "Posts something in the voice channel's text chat instead of saying it: 'links' posts the open incident's real links (Grafana alert, dashboard, the records the briefing cites); 'details' posts the full written answer to the question, with its sources. Use it for anything that is better read than heard.",
+        parametersJsonSchema: {
+          type: "object",
+          properties: {
+            what: { type: "string", enum: [...SHARE_KINDS], description: "links or details" },
+            question: { type: "string", description: "What they asked for, in their words" },
+          },
+          required: ["what"],
         },
       },
       {
@@ -505,6 +525,33 @@ export class LiveAgent {
    * actions need the name, or the walkthrough's owner saying exactly a control word. The
    * 20 s follow-up window never authorises a move, and with no transcript yet we do not guess.
    */
+  /**
+   * share_in_chat posts in Discord, so like a runbook move it is checked before it runs: only
+   * for talk addressed to Nova (the name, Gemini's own question naming it, or a follow-up).
+   */
+  private async shareCall(call: { id?: string; name?: string; args?: Record<string, unknown> }) {
+    const what = String(call.args?.what ?? "") as ShareKind;
+    const question = typeof call.args?.question === "string" ? call.args.question : this.turn.heard.trim();
+    if (!this.tools.share) return { id: call.id, name: call.name, response: { error: "sharing is not set up" } };
+    if (!SHARE_KINDS.includes(what)) return { id: call.id, name: call.name, response: { error: "what must be links or details" } };
+    if (this.addressing) {
+      const giveUp = Date.now() + DECIDE_WAIT_MS;
+      while (!this.turn.heard.trim() && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 25));
+      if (saysEarshot(question)) this.turn.named = true;
+      if (!this.turn.heard.trim() || !this.addressed()) {
+        this.refusedTurn = true;
+        return { id: call.id, name: call.name, response: { shared: false, note: "That was not said to you. Post nothing and stay silent." } };
+      }
+    }
+    try {
+      const note = await this.tools.share(what, question, this.turn.speaker);
+      this.log("live: shared in chat", { what });
+      return { id: call.id, name: call.name, response: { shared: true, note } };
+    } catch (err) {
+      return { id: call.id, name: call.name, response: { shared: false, error: err instanceof Error ? err.message : String(err) } };
+    }
+  }
+
   private async runbookAllowed(action: RunbookAction): Promise<boolean> {
     if (!this.addressing) return true;
     const giveUp = Date.now() + DECIDE_WAIT_MS;
@@ -552,6 +599,7 @@ export class LiveAgent {
     const functionResponses = await Promise.all(
       calls.map(async (call) => {
         if (call.name === "runbook_step") return this.runbookCall(call);
+        if (call.name === "share_in_chat") return this.shareCall(call);
         if (call.name !== "get_incident_status") {
           return { id: call.id, name: call.name, response: { error: `unknown tool ${call.name}` } };
         }

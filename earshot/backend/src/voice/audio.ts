@@ -134,6 +134,51 @@ export function sayService(service: string): string {
     .join(" ");
 }
 
+/**
+ * The facts Nova is given, made fit to say. The Discord text has markdown, links, document ids,
+ * "checkout-api" and clock times in UTC; Gemini read those literally ("checkout dash api",
+ * "twenty-one forty UTC"). Here: times become "8 minutes ago", names are said the way people
+ * say them, links and ids are left out (Nova offers to post them instead). The [Alert] and
+ * [Signal n] tags stay: they mark sources, and Nova is told never to read them out.
+ */
+export function forVoice(text: string, nowS: number): string {
+  const ago = (tS: number) => (Number.isFinite(tS) ? sayAgo(tS, nowS) : "earlier");
+  const clockToday = (h: number, m: number) => {
+    const d = new Date(nowS * 1000);
+    let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h, m) / 1000;
+    if (t > nowS + 60) t -= 86_400; // a clock time later than now was yesterday
+    return t;
+  };
+  return text
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/\bsince <t:(\d+):[tTdDfFR]>/g, (_m, s: string) => `for ${sayFor(Number(s), nowS)}`)
+        .replace(/<t:(\d+):[tTdDfFR]>/g, (_m, s: string) => ago(Number(s)))
+        .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z\b/g, (iso) => ago(Date.parse(iso) / 1000))
+        .replace(/\b(?:at |since )?([01]\d|2[0-3]):([0-5]\d) UTC\b/g, (m, h: string, mm: string) => {
+          const t = clockToday(Number(h), Number(mm));
+          return m.startsWith("since") ? `for ${sayFor(t, nowS)}` : ago(t);
+        })
+        .replace(/<?https?:\/\/[^\s>]+>?/g, "")
+        .replace(/\[((?:inc|rb|own|dep)-[a-z0-9-]+)\]/g, "")
+        .replace(/[*_>`•]/g, "")
+        .replace(/(\d) jobs\/s\b/g, "$1 jobs per second")
+        .replace(/(\d) ?s\b/g, "$1 seconds")
+        .replace(/(\d) ?ms\b/g, "$1 milliseconds")
+        .replace(/\b([a-z]+)-(api|db)\b/g, (_m, a: string, b: string) => sayService(`${a}-${b}`))
+        .replace(/\b([a-z]+)-([a-z]+)(?:-([a-z]+))?\b/g, (_m, ...parts: (string | undefined)[]) => parts.slice(0, 3).filter((p) => typeof p === "string" && p).join(" "))
+        .replace(/\bp95\b/gi, "p ninety-five")
+        .replace(/\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b/g, (name) => sayAlertName(name)) // CheckoutTimeoutsHigh
+        .replace(/#(\d+)/g, "$1")
+        .replace(/\s+/g, " ")
+        .replace(/\s+([.,;:])/g, "$1")
+        .trim(),
+    )
+    .filter((line) => line && !/^[^.!?]{1,30}:$/.test(line)) // a label left with nothing after it ("Grafana:")
+    .join("\n");
+}
+
 /** One evidence sentence made fit to hear: no tags, no markdown, units spoken. */
 export function sayable(sentence: string): string {
   return sentence

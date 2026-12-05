@@ -23,7 +23,8 @@ import type { Incident } from "../intake/store.ts";
 import { voiceQuestion } from "../voice/conversation.ts";
 import type { SpeechToText, TextToSpeech } from "../voice/google.ts";
 import { VoiceSession } from "../voice/session.ts";
-import { LiveAgent, type LiveSettings, type Turn } from "../voice/live.ts";
+import { LiveAgent, type LiveSettings, type ShareKind, type Turn } from "../voice/live.ts";
+import { forVoice } from "../voice/audio.ts";
 import { VoiceRoom } from "../voice/room.ts";
 import type { MessageJson } from "./format.ts";
 
@@ -46,7 +47,7 @@ function formatTurn(turn: Turn, incident: Incident | null): string {
 }
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
-type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident">;
+type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident" | "links">;
 
 const ASK = new SlashCommandBuilder()
   .setName("ask")
@@ -58,6 +59,10 @@ const LISTEN = new SlashCommandBuilder()
   .setDescription("Ask Nova a question out loud in the incident voice channel");
 
 const NO_PINGS = { parse: [] as never[] };
+/** A message that starts by calling Nova by name ("Nova, ...", "hey nova", "Earshot:"). */
+export const TEXT_NAME = /^\s*(?:hey\s+|hi\s+|ok\s+)?(?:nova|earshot)\b[\s,:!?.-]*/i;
+/** A typed question asking for links, answered with the real ones. */
+export const WANTS_LINKS = /\b(?:links?|urls?|dashboard|grafana|runbook link)\b/i;
 /** How long Nova waits in the bridge for a responder before leaving (it comes back when one joins). */
 const WAIT_FOR_RESPONDER_MS = 30 * 60_000;
 
@@ -91,9 +96,11 @@ export class DiscordBot implements Delivery {
         GatewayIntentBits.MessageContent,
         GatewayIntentBits.GuildMessageReactions,
         GatewayIntentBits.GuildVoiceStates,
+        // Direct messages to Nova (not privileged; DMs arrive on uncached channels, hence Partials.Channel).
+        GatewayIntentBits.DirectMessages,
       ],
       // Reactions on messages from before a restart arrive as partials.
-      partials: [Partials.Message, Partials.Reaction, Partials.User],
+      partials: [Partials.Message, Partials.Reaction, Partials.User, Partials.Channel],
       allowedMentions: NO_PINGS,
     });
     this.wire();
@@ -162,7 +169,12 @@ export class DiscordBot implements Delivery {
         new LiveAgent(
           live,
           {
-            ask: async (question) => (await this.handlers?.ask(question, "voice", { voice: true }))?.text ?? "There is no open incident right now.",
+            // The facts in a form fit to say: no links, ids, markdown or UTC clock times.
+            ask: async (question) => {
+              const text = (await this.handlers?.ask(question, "voice", { voice: true }))?.text;
+              return text ? forVoice(text, Date.now() / 1000) : "There is no open incident right now.";
+            },
+            share: (what, question, speaker) => this.shareInChat(what, question, speaker),
             runbook: async (action) => {
               const r = await this.handlers?.runbook(action, "voice", { voice: true });
               return r
@@ -226,6 +238,40 @@ export class DiscordBot implements Delivery {
     if (!this.room || this.room.speakerCount > 0 || this.handlers?.currentIncident()) return;
     this.stopWaiting();
     this.room.leave();
+  }
+
+  /**
+   * Nova was asked for something better read than heard: post it in the voice channel's chat,
+   * where the people in the call are, naming who asked (no ping). Returns what Nova should say.
+   */
+  private async shareInChat(what: ShareKind, question: string, speaker: string | null): Promise<string> {
+    const who = speaker ? ` for <@${speaker}>` : "";
+    if (what === "links") {
+      const text = this.linksText(who);
+      if (!text) return "There is no open incident, so there are no links to post.";
+      await this.postShared(text);
+      return "Posted the incident's links in the voice channel chat.";
+    }
+    const answer = await this.handlers?.ask(question || "What is happening?", "voice", { voice: true });
+    if (!answer) return "There is no open incident, so there is nothing to post.";
+    await this.postShared(`${who ? `Asked${who}:\n` : ""}${answer.text}`);
+    return "Posted the full answer with its sources in the voice channel chat.";
+  }
+
+  /** The open incident's real links as a message: the briefing, the alert, the dashboard, the records it cites. */
+  private linksText(who = ""): string | null {
+    const found = this.handlers?.links();
+    if (!found) return null;
+    const { incident, lines } = found;
+    const briefing = incident.discordMessageId
+      ? [`• Earshot's briefing: <https://discord.com/channels/${this.config.guildId}/${this.config.incidentChannelId}/${incident.discordMessageId}>`]
+      : [];
+    return [`**Links for incident #${incident.id}**, ${incident.alertname} on ${incident.service}${who}`, ...briefing, ...lines].join("\n");
+  }
+
+  /** What Nova shares on request: in the voice chat, without notifications or pings. */
+  private async postShared(content: string): Promise<void> {
+    await this.postVoiceLog(content.slice(0, 2000));
   }
 
   private startWaiting(): void {
@@ -351,14 +397,33 @@ export class DiscordBot implements Delivery {
     });
 
     // A reply to a briefing is a follow-up about that incident.
+    // Nova can be texted, not only spoken to: in #incidents or the voice channel's chat by name
+    // ("Nova, ...") or @mention, as a reply to a briefing or to one of its own messages, or in a
+    // direct message. Only on-call engineers get answers, as with voice and /ask.
     this.client.on(Events.MessageCreate, (message) => {
-      if (message.author.bot || !message.reference?.messageId) return;
-      if (message.channelId !== this.config.incidentChannelId || !this.isAllowed(message.author.id)) return;
+      if (message.author.bot) return;
+      const me = this.client.user?.id;
+      const dm = !message.guildId;
+      const ours = message.channelId === this.config.incidentChannelId || message.channelId === this.config.voiceLogChannelId;
+      if (!dm && !ours) return;
+      const replyTo = message.reference?.messageId;
+      const mentioned = Boolean(me && message.mentions.users.has(me));
+      const toNova = Boolean(me && message.mentions.repliedUser?.id === me);
+      const named = TEXT_NAME.test(message.content);
+      if (!dm && !named && !mentioned && !replyTo) return;
+      if (!this.isAllowed(message.author.id)) {
+        if (dm || named || mentioned) void message.reply({ content: "Only on-call engineers (the On-call Engineer role) can ask Nova.", allowedMentions: NO_PINGS }).catch(() => {});
+        return;
+      }
+      const question = message.content.replace(/<@!?\d+>/g, "").replace(TEXT_NAME, "").trim() || "What is happening?";
       (async () => {
-        const answer = await this.handlers?.ask(message.content, message.author.id, {
-          replyToMessageId: message.reference!.messageId!,
-        });
-        if (answer) await message.reply({ content: answer.text, allowedMentions: NO_PINGS });
+        if ("sendTyping" in message.channel) await message.channel.sendTyping().catch(() => {});
+        // A reply to a briefing is about that incident; anything else is about the latest open one.
+        let answer = replyTo && !toNova ? await this.handlers?.ask(question, message.author.id, { replyToMessageId: replyTo }) : null;
+        if (!answer && (dm || named || mentioned || toNova)) answer = (await this.handlers?.ask(question, message.author.id)) ?? null;
+        if (!answer) return; // a reply to some other message, not meant for Nova
+        const links = WANTS_LINKS.test(question) ? this.linksText() : null;
+        await message.reply({ content: (links ? `${answer.text}\n\n${links}` : answer.text).slice(0, 2000), allowedMentions: NO_PINGS });
       })().catch(fail("reply"));
     });
 

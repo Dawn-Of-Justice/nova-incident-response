@@ -300,8 +300,8 @@ function walkAgent() {
 test("the session offers runbook_step next to get_incident_status, and the instruction forbids inventing steps", () => {
   const c = liveConfig({ project: "p", location: "l", model: "m", voiceName: "Kore" });
   const decls = (c.tools as any)[0].functionDeclarations;
-  assert.deepEqual(decls.map((d: any) => d.name), ["get_incident_status", "runbook_step"]);
-  assert.deepEqual(decls[1].parametersJsonSchema.properties.action.enum, ["start", "next", "repeat", "back", "done"]);
+  assert.deepEqual(decls.map((d: any) => d.name), ["get_incident_status", "share_in_chat", "runbook_step"]);
+  assert.deepEqual(decls[2].parametersJsonSchema.properties.action.enum, ["start", "next", "repeat", "back", "done"]);
   assert.match(String(c.systemInstruction), /never invent, reorder, merge or skip steps/);
   assert.match(String(c.systemInstruction), /needs_human_check/);
 });

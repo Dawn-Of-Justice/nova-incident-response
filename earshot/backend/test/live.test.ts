@@ -474,3 +474,34 @@ test("the greeting still plays if someone talks while it is being made, and the 
   await exchange(gemini, "did you restart the workers?", "Workers stopped.");
   assert.equal(got.audio.length, 1, "unaddressed talk after the window is muted again");
 });
+
+test("share_in_chat posts only for talk addressed to Nova, and returns what to say", async () => {
+  const gemini = new FakeGemini();
+  const shared: string[] = [];
+  const agent = new LiveAgent(
+    { project: "p", location: "l", model: "m", voiceName: "Kore" },
+    { ask: async () => "[Alert] firing.", share: async (what, question) => (shared.push(`${what}:${question}`), "Posted the links.") },
+    { onAudio: () => {}, onInterrupted: () => {}, onSpeechEnd: () => {}, onTurn: () => {}, onLost: () => {} },
+    () => {},
+    gemini.connect,
+    { now: () => clock.t },
+  );
+  const clock = { t: 1_000_000 };
+  await agent.start();
+  gemini.say({ serverContent: { inputTranscription: { text: "Nova, send me the grafana link" } } });
+  gemini.say({ toolCall: { functionCalls: [{ id: "s1", name: "share_in_chat", args: { what: "links", question: "the grafana link" } }] } });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(shared, ["links:the grafana link"]);
+  assert.equal(gemini.last.toolResponses[0].functionResponses[0].response.shared, true);
+
+  gemini.say({ serverContent: { turnComplete: true } });
+  gemini.say({ serverContent: { modelTurn: { parts: [{ inlineData: { data: pcm([9]).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } });
+  gemini.say({ serverContent: { outputTranscription: { text: "Posted the links in the chat." } } });
+  gemini.say({ serverContent: { turnComplete: true } });
+  clock.t += 30_000; // past the follow-up window
+  gemini.say({ serverContent: { inputTranscription: { text: "can you send me that link later" } } }); // to a teammate
+  gemini.say({ toolCall: { functionCalls: [{ id: "s2", name: "share_in_chat", args: { what: "links", question: "that link" } }] } });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(shared.length, 1, "nothing posted for talk not addressed to Nova");
+  assert.equal(gemini.last.toolResponses[1].functionResponses[0].response.shared, false);
+});
