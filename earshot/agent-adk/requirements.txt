@@ -1,0 +1,5 @@
+# Runtime dependencies (also what Agent Runtime installs; see scripts/deploy.py).
+# google-adk 2.16.0 was the latest on PyPI on 2026-12-06 (a 2.x major: pin it).
+google-adk==2.16.*
+google-auth>=2.30
+requests>=2.32

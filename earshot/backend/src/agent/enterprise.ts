@@ -21,6 +21,30 @@ export interface EnterpriseSettings {
    * minute; gemini-2.5-flash answered the briefing question in about 30 s with all five lines.
    */
   model?: string;
+  /**
+   * Path 2 (brief B3): the id of a custom ADK agent registered in the app (the last numeric
+   * segment of its resource name). When set, the request invokes that agent through
+   * `agentsSpec` and sends no toolsSpec/generationSpec (the agent has its own tools and model).
+   * Unset: path 1, and the request is byte-for-byte what it always was.
+   */
+  agentId?: string;
+}
+
+/** The streamAssist request body. Exported so a test can pin both paths. */
+export function buildRequestBody(settings: EnterpriseSettings, query: string, session?: string | null): Record<string, unknown> {
+  const dataStore = `projects/${settings.projectNumber}/locations/${settings.location}/collections/default_collection/dataStores/${settings.dataStoreId}`;
+  return {
+    query: { text: query },
+    ...(session ? { session } : {}),
+    userMetadata: { timeZone: "Asia/Kolkata", preferredLanguageCode: "en" },
+    ...(settings.agentId
+      ? { agentsSpec: { agentSpecs: [{ agentId: settings.agentId }] } }
+      : {
+          // Naming the data store is what makes the assistant search TinkerCart's corpus.
+          toolsSpec: { vertexAiSearchSpec: { dataStoreSpecs: [{ dataStore }] } },
+          ...(settings.model ? { generationSpec: { modelId: settings.model } } : {}),
+        }),
+  };
 }
 
 export interface AssistReference {
@@ -93,7 +117,6 @@ export function createEnterprise(
 ): Enterprise {
   const host = settings.location === "global" ? "discoveryengine.googleapis.com" : `${settings.location}-discoveryengine.googleapis.com`;
   const url = `https://${host}/v1/projects/${settings.projectId}/locations/${settings.location}/collections/default_collection/engines/${settings.appId}/assistants/default_assistant:streamAssist`;
-  const dataStore = `projects/${settings.projectNumber}/locations/${settings.location}/collections/default_collection/dataStores/${settings.dataStoreId}`;
   const doFetch = options.fetch ?? fetch;
   const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
   const token = options.token ?? (async () => (await (await auth.getClient()).getAccessToken()).token ?? "");
@@ -107,14 +130,7 @@ export function createEnterprise(
           "content-type": "application/json",
           "x-goog-user-project": settings.projectId,
         },
-        body: JSON.stringify({
-          query: { text: query },
-          ...(session ? { session } : {}),
-          userMetadata: { timeZone: "Asia/Kolkata", preferredLanguageCode: "en" },
-          // Naming the data store is what makes the assistant search TinkerCart's corpus.
-          toolsSpec: { vertexAiSearchSpec: { dataStoreSpecs: [{ dataStore }] } },
-          ...(settings.model ? { generationSpec: { modelId: settings.model } } : {}),
-        }),
+        body: JSON.stringify(buildRequestBody(settings, query, session)),
         signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
       });
       const body = await res.text();

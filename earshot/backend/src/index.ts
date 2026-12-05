@@ -69,12 +69,15 @@ const agent =
           appId: env.GE_APP_ID,
           dataStoreId: env.GE_DATA_STORE_ID,
           model: env.GE_MODEL || "gemini-2.5-flash",
+          // Path 2: AGENT_PATH=2 plus GE_AGENT_ID invokes the registered ADK agent. Unset = path 1.
+          ...(env.AGENT_PATH === "2" && env.GE_AGENT_ID ? { agentId: env.GE_AGENT_ID } : {}),
         }),
         corpus: corpus!,
         log,
       })
     : undefined;
-log(agent ? "briefing agent on" : "briefing agent off: set GE_APP_ID, GE_DATA_STORE_ID, GCP_PROJECT_NUMBER and CORPUS_BUCKET");
+if (env.AGENT_PATH === "2" && !env.GE_AGENT_ID) log("AGENT_PATH=2 ignored: GE_AGENT_ID is not set, staying on path 1");
+log(agent ? `briefing agent on (path ${env.AGENT_PATH === "2" && env.GE_AGENT_ID ? "2: custom agent " + env.GE_AGENT_ID : "1"})` :"briefing agent off: set GE_APP_ID, GE_DATA_STORE_ID, GCP_PROJECT_NUMBER and CORPUS_BUCKET");
 
 // The postmortem draft after resolve: follow-ups from a flash model on Vertex (needs the project id),
 // runbook status and owners from the corpus index. Either missing is said in the draft, never fatal.
