@@ -1,0 +1,20 @@
+node_modules/
+dist/
+build/
+.env
+.env.*
+!.env.example
+*.log
+data/
+models/
+*.sqlite
+*.sqlite-*
+# Google Cloud credentials: never commit
+*service-account*.json
+*credentials*.json
+application_default_credentials.json
+# Monitoring data
+world/**/prometheus-data/
+world/**/grafana-data/
+.DS_Store
+Thumbs.db

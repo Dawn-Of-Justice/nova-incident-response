@@ -1,0 +1,39 @@
+{
+  "receiver": "earshot",
+  "status": "firing",
+  "orgId": 1,
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "CheckoutTimeoutsHigh",
+        "service": "checkout-api",
+        "severity": "page"
+      },
+      "annotations": {
+        "summary": "Checkout p95 latency above 2s for 3m",
+        "description": "95th percentile of http_request_duration_seconds on checkout-api is above 2 seconds.",
+        "runbook_id": "rb-checkout-timeouts"
+      },
+      "startsAt": "2026-12-05T02:14:00+05:30",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "values": { "B": 4.7, "C": 1 },
+      "generatorURL": "http://localhost:3000/alerting/grafana/checkout-timeouts/view",
+      "fingerprint": "c6eadffa33fcdf37",
+      "silenceURL": "http://localhost:3000/alerting/silence/new?alertmanager=grafana&matcher=alertname%3DCheckoutTimeoutsHigh",
+      "dashboardURL": "http://localhost:3000/d/shop-overview",
+      "panelURL": "http://localhost:3000/d/shop-overview?viewPanel=2"
+    }
+  ],
+  "groupLabels": { "alertname": "CheckoutTimeoutsHigh", "service": "checkout-api" },
+  "commonLabels": { "alertname": "CheckoutTimeoutsHigh", "service": "checkout-api", "severity": "page" },
+  "commonAnnotations": {
+    "summary": "Checkout p95 latency above 2s for 3m",
+    "runbook_id": "rb-checkout-timeouts"
+  },
+  "externalURL": "http://localhost:3000/",
+  "version": "1",
+  "groupKey": "{}:{alertname=\"CheckoutTimeoutsHigh\", service=\"checkout-api\"}",
+  "truncatedAlerts": 0,
+  "state": "alerting"
+}
