@@ -88,6 +88,16 @@ Decide these first; they are yours to choose. Recommendations in brackets.
 
   Keep `intake`, `evidence` and `agent` free of Discord imports, so the text path can be
   built and tested with no bot at all.
+- **Google first** (decided 2026-12-05): use a Google Cloud service wherever one fits, and
+  other APIs only where Google has none (Discord is the obvious one).
+- **Hosting and identity** (decided 2026-12-05): Earshot runs in project `hackathon-510415`
+  as the service account `earshot-server`, with no key file anywhere. Deployed, the service
+  account is attached to the machine (a small Compute Engine VM fits best: the Discord voice
+  bot is a long-running process; Cloud Run would need an always-on instance). Locally,
+  developers borrow the same identity with
+  `gcloud auth application-default login --impersonate-service-account earshot-server@hackathon-510415.iam.gserviceaccount.com`.
+  The account holds only `discoveryengine.user`, `serviceusage.serviceUsageConsumer` and
+  `speech.client`, plus read access to the corpus bucket once it exists.
 - **Discord:** [`discord.js` + `@discordjs/voice`.] Discord delivers each speaker as a
   separate Opus stream, so the bot can subscribe only to allowlisted members and never
   receive anyone else's audio.
