@@ -12,7 +12,7 @@ import { createPipeline, type Delivery } from "../src/pipeline.ts";
 import { createFakePrometheus, workersStall } from "../scripts/fake-prometheus.ts";
 import { fixtureJson } from "./helpers.ts";
 
-const ALERT_START_S = Date.parse("2026-12-04T20:44:00Z") / 1000;
+const ALERT_START_S = Date.parse("2026-12-05T17:22:40Z") / 1000;
 const servers: Server[] = [];
 after(() => servers.forEach((s) => s.close()));
 
@@ -66,14 +66,14 @@ test("an opened incident is briefed once, from the evidence, and the post is rec
   assert.equal(message.content, "Page: CheckoutTimeoutsHigh on checkout-api");
   assert.deepEqual(message.allowedMentions, { parse: [] });
   assert.equal(embed.title, "CheckoutTimeoutsHigh on checkout-api");
-  assert.equal(embed.url, "http://localhost:3000/alerting/grafana/checkout-timeouts/view");
+  assert.equal(embed.url, "http://localhost:3000/alerting/grafana/checkout-timeouts/view?orgId=1");
   assert.equal(embed.color, COLORS.firing);
-  assert.match(embed.description, /Firing\*\* since 20:44 UTC \(<t:1796417040:t>, <t:1796417040:R>\)/);
+  assert.match(embed.description, /Firing\*\* since 17:22 UTC \(<t:1796491360:t>, <t:1796491360:R>\)/);
   assert.match(field(message, "Sources"), /\[Signal 1–6\] \[Prometheus/);
 
   const happening = field(message, "What is happening");
   assert.match(happening, /^• CheckoutTimeoutsHigh on checkout-api: .* \[Alert\]/);
-  assert.match(happening, /Jobs processed by order workers fell from 5 jobs\/s to zero at 20:39 UTC .* \[Signal 1\]/);
+  assert.match(happening, /Jobs processed by order workers fell from 5 jobs\/s to zero at 17:17 UTC .* \[Signal 1\]/);
   assert.match(happening, /Payments p95 latency is steady/, "steady signals are shown: they rule causes out");
   assert.match(field(message, "Still open"), /not consulted/);
   assert.match(field(message, "Still open"), /The cause is not established/);
@@ -106,7 +106,7 @@ test("resolved edits the same message: green, resolved time and duration, same c
   assert.equal(message.content, "Resolved: CheckoutTimeoutsHigh on checkout-api");
   assert.equal(message.embeds[0]!.title, "Resolved: CheckoutTimeoutsHigh on checkout-api");
   assert.equal(message.embeds[0]!.color, COLORS.resolved);
-  assert.match(message.embeds[0]!.description, /Resolved\*\* at 21:11 UTC \(<t:1796418660:t>\), after 27 min/);
+  assert.match(message.embeds[0]!.description, /Resolved\*\* at 17:24 UTC \(<t:1796491450:t>\), after 2 min/);
   assert.equal(field(message, "What is happening"), field(delivery.posted[0]!, "What is happening"), "the briefing itself is kept");
 });
 
@@ -146,7 +146,7 @@ test("/ask goes to the latest open incident, marks the first follow-up, and is h
   clock.t += 30_000;
   const answer = (await pipeline.ask("is it the workers?", "u1"))!.text;
 
-  assert.match(answer, /^\*\*About incident #1\*\*, CheckoutTimeoutsHigh on checkout-api, firing since 20:44 UTC\./);
+  assert.match(answer, /^\*\*About incident #1\*\*, CheckoutTimeoutsHigh on checkout-api, firing since 17:22 UTC\./);
   assert.match(answer, /> is it the workers\?/);
   assert.match(answer, /can't answer from past incidents or runbooks yet/);
   assert.match(answer, /\[Signal 1\]/);

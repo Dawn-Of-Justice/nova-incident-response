@@ -14,7 +14,10 @@ import { describe, hhmm, summarise, type Summary } from "./summarise.ts";
 
 export interface AlertFact {
   tag: "[Alert]";
+  /** Everything the alert says, description included: for the agent */
   text: string;
+  /** Name, summary and start only: for the briefing, where space is short */
+  short: string;
   link: string;
 }
 
@@ -65,6 +68,7 @@ function alertFact(incident: Incident, alerts: StoredAlert[], alertStartS: numbe
   return {
     tag: "[Alert]",
     text: parts.filter(Boolean).join(" "),
+    short: [parts[0], parts[2], parts[3]].filter(Boolean).join(" "),
     link: first?.generatorUrl || first?.dashboardUrl || "",
   };
 }

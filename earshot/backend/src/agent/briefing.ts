@@ -41,11 +41,12 @@ export function fromEvidence(evidence: Evidence, dashboardUrl = ""): Briefing {
   const missing = evidence.signals.filter((s) => s.summary.status === "no-data");
 
   const happening = [
-    `${evidence.alert.text} ${evidence.alert.tag}`,
+    `${evidence.alert.short} ${evidence.alert.tag}`,
     ...changed.slice(0, MAX_CHANGED).map(tagged),
-    ...(evidence.sequence ? [evidence.sequence] : []),
-    // Steady signals matter: "payments are fine" is what rules a cause out.
+    // Steady signals matter: "payments are fine" is what rules a cause out. They come before
+    // the sequence line, so if Discord's field limit cuts anything, it cuts that.
     ...steady.slice(0, MAX_STEADY).map(tagged),
+    ...(evidence.sequence ? [evidence.sequence] : []),
   ];
 
   const stillOpen = [

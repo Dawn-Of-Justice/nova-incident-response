@@ -20,14 +20,13 @@ test("the firing fixture opens one incident with the alert's facts", () => {
   assert.equal(result.incident.service, "checkout-api");
   assert.equal(result.incident.alertname, "CheckoutTimeoutsHigh");
   assert.equal(result.incident.status, "firing");
-  // 02:14 +05:30 is 20:44 UTC the day before
-  assert.equal(result.incident.startedAt, "2026-12-04T20:44:00.000Z");
+  assert.equal(result.incident.startedAt, "2026-12-05T17:22:40.000Z");
 
   const alerts = store.alerts(result.incident.id);
   assert.equal(alerts.length, 1);
-  assert.equal(alerts[0]!.fingerprint, "c6eadffa33fcdf37");
+  assert.equal(alerts[0]!.fingerprint, "40a774ab725c9865");
   assert.equal(alerts[0]!.annotations.runbook_id, "rb-checkout-timeouts");
-  assert.deepEqual(alerts[0]!.values, { B: 4.7, C: 1 });
+  assert.deepEqual(alerts[0]!.values, { A: 10.475, B: 10.475, C: 1 });
   assert.equal(alerts[0]!.endsAt, null);
 });
 
@@ -48,13 +47,13 @@ test("a second alert in the same group joins the incident and can move its start
   applyPayload(
     store,
     payload("alert-firing.json", (p) => {
-      p.alerts.push({ ...p.alerts[0], fingerprint: "aaaa000011112222", startsAt: "2026-12-04T20:40:00Z" });
+      p.alerts.push({ ...p.alerts[0], fingerprint: "aaaa000011112222", startsAt: "2026-12-05T17:20:00Z" });
     }),
   );
   const [incident] = store.list();
   assert.equal(store.list().length, 1);
   assert.equal(store.alerts(incident!.id).length, 2);
-  assert.equal(incident!.startedAt, "2026-12-04T20:40:00.000Z");
+  assert.equal(incident!.startedAt, "2026-12-05T17:20:00.000Z");
 });
 
 test("resolved closes the open incident at the alert's end time", () => {
@@ -65,8 +64,12 @@ test("resolved closes the open incident at the alert's end time", () => {
   assert.equal(result.action, "resolved");
   if (result.action !== "resolved") return;
   assert.equal(result.incident.status, "resolved");
-  assert.equal(result.incident.resolvedAt, "2026-12-04T21:11:00.000Z");
-  assert.equal(store.alerts(result.incident.id)[0]!.status, "resolved");
+  assert.equal(result.incident.resolvedAt, "2026-12-05T17:24:10.000Z");
+  const alert = store.alerts(result.incident.id)[0]!;
+  assert.equal(alert.status, "resolved");
+  // Grafana sends the resolve time as startsAt on resolved (contract 0.4): the real start is kept.
+  assert.equal(alert.startsAt, "2026-12-05T17:22:40.000Z");
+  assert.equal(result.incident.startedAt, "2026-12-05T17:22:40.000Z");
 });
 
 test("resolved with no open incident is ignored, and so is a repeat", () => {

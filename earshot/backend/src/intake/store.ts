@@ -254,7 +254,11 @@ export class IncidentStore {
             generator_url, dashboard_url, panel_url, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (incident_id, fingerprint) DO UPDATE SET
-           status = excluded.status, starts_at = excluded.starts_at, ends_at = excluded.ends_at,
+           -- Grafana sets startsAt to the resolve time on resolved messages (contract 0.4):
+           -- keep the start the firing message gave.
+           status = excluded.status,
+           starts_at = CASE WHEN excluded.status = 'resolved' THEN incident_alerts.starts_at ELSE excluded.starts_at END,
+           ends_at = excluded.ends_at,
            labels = excluded.labels, annotations = excluded.annotations, "values" = excluded."values",
            generator_url = excluded.generator_url, dashboard_url = excluded.dashboard_url,
            panel_url = excluded.panel_url, updated_at = excluded.updated_at`,
