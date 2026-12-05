@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+# Only for scripts/deploy.py (running the deploy needs the user's approval; see README):
+# google-cloud-aiplatform[agent_engines,adk]>=1.144
