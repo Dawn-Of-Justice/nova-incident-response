@@ -15,8 +15,14 @@ import { RUNBOOK_ACTIONS, WALKTHROUGH_IDLE_MS, type RunbookAction } from "../age
 export interface LiveSessionLike {
   sendRealtimeInput(params: { audio?: { data: string; mimeType: string }; audioStreamEnd?: boolean }): void;
   sendToolResponse(params: { functionResponses: { id?: string; name?: string; response: Record<string, unknown> }[] }): void;
+  /** A text turn from our side (used for the greeting) */
+  sendClientContent?(params: { turns: { role: string; parts: { text: string }[] }[]; turnComplete: boolean }): void;
   close(): void;
 }
+
+/** What Nova is asked to say when it joins: in its own voice, so the room hears the voice it will answer in. */
+export const GREETING_PROMPT =
+  'You have just joined the voice call. Greet the engineers in one short, friendly sentence: say you are Nova and that they can say "Nova" when they want you. Do not call any tool.';
 
 export interface LiveCallbacks {
   onmessage: (message: LiveServerMessage) => void;
@@ -66,10 +72,10 @@ export interface LiveTools {
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
 
-export const SYSTEM_INSTRUCTION = `You are Earshot, the incident assistant for TinkerCart's on-call engineers. In the voice call people call you "Nova" (short and easy to hear); "Earshot" is also your name. You are in their voice call during an incident. The people in the call are engineers talking to each other, and sometimes to you.
+export const SYSTEM_INSTRUCTION = `You are Nova, the incident assistant for TinkerCart's on-call engineers. (Some may still call you by your old name, "Earshot": that is you too.) You are in their voice call during an incident. The people in the call are engineers talking to each other, and sometimes to you.
 
 When to speak:
-- Speak only when someone addresses you (for example "Nova, ..." or "Earshot, ...") or clearly asks you something about the incident, or, during a runbook walkthrough, says next, repeat, back or done. Otherwise stay silent. Never comment on their conversation.
+- Speak only when someone addresses you (for example "Nova, ...") or clearly asks you something about the incident, or, during a runbook walkthrough, says next, repeat, back or done. Otherwise stay silent. Never comment on their conversation.
 - If someone talks while you are speaking, stop and listen.
 
 What to say:
@@ -113,12 +119,19 @@ const TOOLS: LiveConnectConfig["tools"] = [
   },
 ];
 
+/** The languages the responders speak, as hints to the transcriber (BCP-47). */
+export const TRANSCRIPT_LANGUAGES = ["en-IN", "ml-IN", "hi-IN", "ta-IN", "te-IN", "kn-IN"];
+/** Words the transcriber should know: the call word first, then the names used in incidents. */
+export const TRANSCRIPT_VOCABULARY = ["Nova", "Earshot", "TinkerCart", "checkout API", "order workers", "payments gateway", "runbook", "p95"];
+
 export function liveConfig(settings: LiveSettings, resumeHandle?: string): LiveConnectConfig {
   return {
     responseModalities: [Modality.AUDIO],
     systemInstruction: SYSTEM_INSTRUCTION,
     tools: TOOLS,
-    inputAudioTranscription: {},
+    // Hints, not limits: without them the transcriber guessed Spanish and wrote "Nova" as
+    // "No va a" and "¿A dónde va?". The team speaks Indian English and Indian languages.
+    inputAudioTranscription: { languageCodes: TRANSCRIPT_LANGUAGES, customVocabulary: TRANSCRIPT_VOCABULARY },
     outputAudioTranscription: {},
     proactivity: { proactiveAudio: true },
     speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: settings.voiceName } } },
@@ -208,10 +221,12 @@ interface TurnState extends Turn {
   toolTurnEnded: boolean;
   gate: "undecided" | "allow" | "mute";
   held: Buffer[];
+  /** Gemini's own tool question for this turn named Earshot (it heard the name even if the transcript did not) */
+  named: boolean;
 }
 
 function newTurn(): TurnState {
-  return { heard: "", said: "", sources: [], interrupted: false, audio: false, tool: false, toolTurnEnded: false, gate: "undecided", held: [], speaker: null };
+  return { heard: "", said: "", sources: [], interrupted: false, audio: false, tool: false, toolTurnEnded: false, gate: "undecided", held: [], speaker: null, named: false };
 }
 
 export class LiveAgent {
@@ -228,6 +243,8 @@ export class LiveAgent {
   /** A runbook_step call was refused: whatever Gemini says in reply to it is muted (until the next speech) */
   private refusedTurn = false;
   private decideTimer: NodeJS.Timeout | null = null;
+  /** The greeting was asked for and its reply has not finished yet */
+  private greeting = false;
   private readonly settings: LiveSettings;
   private readonly tools: LiveTools;
   private readonly events: LiveEvents;
@@ -278,6 +295,13 @@ export class LiveAgent {
     this.session = session;
     this.reconnects = 0;
     this.log("live: connected", { model: this.settings.model, resumed: Boolean(this.resumeHandle) });
+  }
+
+  /** Says hello in Gemini's own voice. The reply has no question, so the name gate lets it through. */
+  greet(): void {
+    if (!this.session?.sendClientContent) return;
+    this.greeting = true;
+    this.session.sendClientContent({ turns: [{ role: "user", parts: [{ text: GREETING_PROMPT }] }], turnComplete: true });
   }
 
   /** The person whose audio is being sent now (the floor holder). */
@@ -348,7 +372,7 @@ export class LiveAgent {
 
   /** Was Earshot spoken to: its name in what was heard, or a follow-up soon after an answer? */
   private addressed(): boolean {
-    if (saysEarshot(this.turn.heard)) return true;
+    if (saysEarshot(this.turn.heard) || this.turn.named) return true;
     return this.ownerControl() || this.followUp();
   }
 
@@ -396,6 +420,13 @@ export class LiveAgent {
       this.log("live: muted reply was", { said: said.slice(0, 160) });
       return;
     }
+    if (this.greeting && !heard) {
+      // The hello: played, but not an answer to anyone (no follow-up window, not in the report).
+      this.greeting = false;
+      this.log("live: greeted", { said: said.slice(0, 160) });
+      return;
+    }
+    this.greeting = false;
     this.lastAnswerAt = this.now();
     this.lastAnswerSpeaker = turn.speaker;
     this.events.onTurn({ heard, said, sources: turn.sources, interrupted: turn.interrupted });
@@ -482,7 +513,7 @@ export class LiveAgent {
         this.turn.tool = false; // so the empty turn that follows resets, instead of leaving this talk to merge into the next
       }
       this.log("live: runbook_step ignored, not addressed", { action, heard: this.turn.heard.trim().slice(0, 160) });
-      return { id: call.id, name: call.name, response: { walkthrough: "ignored", note: "That was not said to Earshot. Do nothing and stay silent." } };
+      return { id: call.id, name: call.name, response: { walkthrough: "ignored", note: "That was not said to Nova. Do nothing and stay silent." } };
     }
     this.decide();
     try {
@@ -509,6 +540,10 @@ export class LiveAgent {
           return { id: call.id, name: call.name, response: { error: `unknown tool ${call.name}` } };
         }
         const question = typeof call.args?.question === "string" ? call.args.question : this.turn.heard;
+        // The transcript and the model hear separately: in production the transcript had "Nova"
+        // as "No va a" while Gemini's own question said "Nova am I audible?". Gemini's hearing
+        // of the name counts too.
+        if (saysEarshot(question)) this.turn.named = true;
         try {
           const output = await this.tools.ask(question);
           for (const tag of output.match(TAG) ?? []) if (!this.turn.sources.includes(tag)) this.turn.sources.push(tag);

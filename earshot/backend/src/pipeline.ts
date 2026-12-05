@@ -274,7 +274,7 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
   }
 
   async function startWalk(incident: Incident): Promise<RunbookReply> {
-    if (!deps.corpus) return noWalk("Runbooks are not connected on this Earshot.", "unavailable");
+    if (!deps.corpus) return noWalk("Runbooks are not connected for Nova.", "unavailable");
     const runbookId = store.alerts(incident.id).map((a) => a.annotations.runbook_id).find(Boolean);
     if (!runbookId) return noWalk(`The alert for incident #${incident.id} names no runbook, so there is nothing to walk through.`, "unavailable");
     try {

@@ -39,7 +39,7 @@ function formatTurn(turn: Turn, incident: Incident | null): string {
   const tag = incident ? `**#${incident.id}** · ` : "";
   const lines = [
     `${tag}**Heard:** “${turn.heard || "…"}”`,
-    `**Earshot:** ${turn.said}${turn.interrupted ? " _(interrupted)_" : ""}`,
+    `**Nova:** ${turn.said}${turn.interrupted ? " _(interrupted)_" : ""}`,
   ];
   if (turn.sources.length) lines.push(`-# Sources: ${turn.sources.join(" ")}`);
   return lines.join("\n").slice(0, 2000);
@@ -50,12 +50,12 @@ type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "ru
 
 const ASK = new SlashCommandBuilder()
   .setName("ask")
-  .setDescription("Ask Earshot about the open incident")
+  .setDescription("Ask Nova about the open incident")
   .addStringOption((o) => o.setName("question").setDescription("Your question").setRequired(true).setMaxLength(500));
 
 const LISTEN = new SlashCommandBuilder()
   .setName("listen")
-  .setDescription("Ask Earshot a question out loud in the incident voice channel");
+  .setDescription("Ask Nova a question out loud in the incident voice channel");
 
 const NO_PINGS = { parse: [] as never[] };
 
@@ -147,7 +147,6 @@ export class DiscordBot implements Delivery {
     const live = this.voice?.live;
     const guild = this.client.guilds.cache.get(this.config.guildId);
     if (!live || !guild || !this.voice) return null;
-    const tts = this.voice.tts;
     this.room = new VoiceRoom({
       guildId: guild.id,
       channelId: this.config.voiceChannelId,
@@ -161,13 +160,13 @@ export class DiscordBot implements Delivery {
               const r = await this.handlers?.runbook(action, "voice", { voice: true });
               return r
                 ? { active: r.active, response: r.voice, ...(r.source ? { source: r.source } : {}) }
-                : { active: false, response: { walkthrough: "unavailable", note: "Earshot is starting up." } };
+                : { active: false, response: { walkthrough: "unavailable", note: "Nova is starting up." } };
             },
           },
           events,
           this.log,
         ),
-      greeting: () => tts.speak("Earshot here. Say Nova when you want me."),
+      // No recorded greeting: LiveAgent.greet() says hello in Gemini's own voice.
       announce: async (text) => void (await this.postVoiceLog(text)),
       postTurn: async (turn) => {
         const incident = this.handlers?.recordVoiceTurn(turn) ?? null;
@@ -239,8 +238,8 @@ export class DiscordBot implements Delivery {
       if (!interaction.isChatInputCommand() || interaction.commandName !== "listen") return;
       (async () => {
         const ephemeral = (content: string) => interaction.reply({ content, flags: MessageFlags.Ephemeral });
-        if (!this.isAllowed(interaction.user.id)) return void (await ephemeral("Only on-call engineers (the On-call Engineer role) can ask Earshot."));
-        if (!this.voice || this.voice.mode !== "push" || !interaction.guild) return void (await ephemeral("Voice is not set up for /listen on this Earshot."));
+        if (!this.isAllowed(interaction.user.id)) return void (await ephemeral("Only on-call engineers (the On-call Engineer role) can ask Nova."));
+        if (!this.voice || this.voice.mode !== "push" || !interaction.guild) return void (await ephemeral("Voice is not set up for /listen on this Nova."));
 
         const inChannel = interaction.guild.voiceStates.cache.get(interaction.user.id)?.channelId;
         if (inChannel !== this.config.voiceChannelId) {
@@ -284,12 +283,12 @@ export class DiscordBot implements Delivery {
       if (!interaction.isChatInputCommand() || interaction.commandName !== "ask") return;
       (async () => {
         if (!this.isAllowed(interaction.user.id)) {
-          await interaction.reply({ content: "Only on-call engineers (the On-call Engineer role) can ask Earshot.", flags: MessageFlags.Ephemeral });
+          await interaction.reply({ content: "Only on-call engineers (the On-call Engineer role) can ask Nova.", flags: MessageFlags.Ephemeral });
           return;
         }
         await interaction.deferReply(); // answers can take longer than Discord's 3-second window
         const question = interaction.options.getString("question", true);
-        const answer = (await this.handlers?.ask(question, interaction.user.id))?.text ?? "Earshot is starting up; try again in a moment.";
+        const answer = (await this.handlers?.ask(question, interaction.user.id))?.text ?? "Nova is starting up; try again in a moment.";
         await interaction.editReply({ content: answer, allowedMentions: NO_PINGS });
       })().catch(fail("/ask"));
     });

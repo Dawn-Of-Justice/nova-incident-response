@@ -20,7 +20,7 @@ const settings = {
 };
 const LINES = [
   { who: "engineer to engineer", text: "Did you already restart the workers, or should I do it?", voice: "en-IN-Chirp3-HD-Charon" },
-  { who: "to Earshot", text: "Earshot, what's happening with checkout right now?", voice: "en-IN-Chirp3-HD-Puck" },
+  { who: "to Nova", text: "Nova, what's happening with checkout right now?", voice: "en-IN-Chirp3-HD-Puck" },
 ];
 
 const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });

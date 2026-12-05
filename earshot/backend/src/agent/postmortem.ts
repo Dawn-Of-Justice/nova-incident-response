@@ -120,8 +120,8 @@ export function buildTimeline(incident: Incident, briefing: Briefing | null, tur
   if (incident.briefingPostedAt) {
     add(ms(incident.briefingPostedAt), {
       at: incident.briefingPostedAt,
-      text: `Briefing posted, ${duration(incident.alertReceivedAt, incident.briefingPostedAt)} after the alert reached Earshot`,
-      source: "Earshot log",
+      text: `Briefing posted, ${duration(incident.alertReceivedAt, incident.briefingPostedAt)} after the alert reached Nova`,
+      source: "Nova log",
       kind: "briefing",
     });
     if (briefing?.kind === "full") {
@@ -129,7 +129,7 @@ export function buildTimeline(incident: Incident, briefing: Briefing | null, tur
       add(ms(incident.briefingPostedAt) + 0.5, {
         at: null,
         text: "Briefing edited with past incidents and runbooks (time not recorded)",
-        source: ids.length ? ids.map((id) => `[${id}]`).join(" ") : "Earshot log",
+        source: ids.length ? ids.map((id) => `[${id}]`).join(" ") : "Nova log",
         kind: "agent",
       });
     }
@@ -138,14 +138,14 @@ export function buildTimeline(incident: Incident, briefing: Briefing | null, tur
     add(ms(incident.firstResponderSeenAt), {
       at: incident.firstResponderSeenAt,
       text: `First responder arrived, ${duration(incident.startedAt, incident.firstResponderSeenAt)} after the alert`,
-      source: "Earshot log",
+      source: "Nova log",
       kind: "responder",
     });
   }
   for (const t of turns) {
     const sources = t.sources.length ? ` ${t.sources.join(" ")}` : "";
     if (t.kind === "voice") {
-      const answer = t.said ? ` Earshot: “${clip(oneLine(t.said), 80)}”${t.interrupted ? " (interrupted)" : ""}` : "";
+      const answer = t.said ? ` Nova: “${clip(oneLine(t.said), 80)}”${t.interrupted ? " (interrupted)" : ""}` : "";
       add(ms(t.at), {
         at: t.at,
         text: `Asked aloud: “${clip(oneLine(t.heard) || "…", 80)}”.${answer}`,

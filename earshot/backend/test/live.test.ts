@@ -88,13 +88,14 @@ test("a speaker who leaves stops being mixed", () => {
 // ---------- the Live agent, against a fake Gemini ----------
 
 class FakeGemini {
-  sessions: { config: any; callbacks: LiveCallbacks; sent: any[]; toolResponses: any[]; closed: boolean }[] = [];
+  sessions: { config: any; callbacks: LiveCallbacks; sent: any[]; toolResponses: any[]; client: any[]; closed: boolean }[] = [];
   connect = async (_model: string, config: any, callbacks: LiveCallbacks): Promise<LiveSessionLike> => {
-    const s = { config, callbacks, sent: [] as any[], toolResponses: [] as any[], closed: false };
+    const s = { config, callbacks, sent: [] as any[], toolResponses: [] as any[], client: [] as any[], closed: false };
     this.sessions.push(s);
     return {
       sendRealtimeInput: (p) => void s.sent.push(p),
       sendToolResponse: (p) => void s.toolResponses.push(p),
+      sendClientContent: (p) => void s.client.push(p),
       // Like a real WebSocket: closing fires onclose.
       close: () => {
         if (s.closed) return;
@@ -415,4 +416,43 @@ test("stop closes the session and does not reconnect", async () => {
   gemini.last.callbacks.onclose({ code: 1000, reason: "" });
   await new Promise((r) => setTimeout(r, 1100));
   assert.equal(gemini.sessions.length, 1);
+});
+
+test("on joining, Nova greets in Gemini's own voice: played, but not recorded and no follow-up window", async () => {
+  const { agent, gemini, got, clock } = agentWith();
+  await agent.start();
+  agent.greet();
+  assert.equal(gemini.last.client.length, 1);
+  assert.match(gemini.last.client[0].turns[0].parts[0].text, /you are Nova/);
+  assert.equal(gemini.last.client[0].turnComplete, true);
+  gemini.say({ serverContent: { modelTurn: { parts: [{ inlineData: { data: pcm([7]).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } });
+  gemini.say({ serverContent: { outputTranscription: { text: "Hi, I'm Nova. Say Nova when you need me." } } });
+  gemini.say({ serverContent: { turnComplete: true } });
+  assert.equal(got.audio.length, 1, "the greeting is heard");
+  assert.equal(got.turns.length, 0, "it is not an exchange to record");
+  // No follow-up window: unaddressed talk right after the greeting stays muted.
+  clock.t += 1000;
+  await exchange(gemini, "did you restart the workers?", "Workers stopped.");
+  assert.equal(got.turns.length, 0);
+});
+
+test("the name counts when Gemini's own question has it, even if the transcript misheard it", async () => {
+  const { agent, gemini, got } = agentWith();
+  await agent.start();
+  gemini.say({ serverContent: { inputTranscription: { text: "No va a, am I audible?" } } }); // as heard in production
+  gemini.say({ toolCall: { functionCalls: [{ id: "c", name: "get_incident_status", args: { question: "Nova am I audible?" } }] } });
+  await tick();
+  gemini.say({ serverContent: { turnComplete: true } });
+  gemini.say({ serverContent: { modelTurn: { parts: [{ inlineData: { data: pcm([9]).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } });
+  gemini.say({ serverContent: { outputTranscription: { text: "Yes, I can hear you." } } });
+  gemini.say({ serverContent: { turnComplete: true } });
+  assert.equal(got.turns.length, 1);
+  assert.equal(got.audio.length, 1);
+});
+
+test("the transcriber gets language hints and the call word, so Nova is not heard as Spanish", () => {
+  const c = liveConfig({ project: "p", location: "l", model: "m", voiceName: "Kore" });
+  assert.ok((c.inputAudioTranscription as any).languageCodes.includes("en-IN"));
+  assert.equal((c.inputAudioTranscription as any).customVocabulary[0], "Nova");
+  assert.match(String(c.systemInstruction), /^You are Nova/);
 });

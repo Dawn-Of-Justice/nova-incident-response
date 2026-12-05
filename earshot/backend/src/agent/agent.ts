@@ -30,7 +30,7 @@ export function buildQuery(evidence: Evidence, runbookId: string | undefined): s
     ...evidence.signals.filter((s) => s.summary.status !== "no-data").map((s) => stripTags(s.text)),
   ];
   return [
-    "You are Earshot, briefing TinkerCart's on-call engineer about a live alert. Search TinkerCart's incident records and runbooks.",
+    "You are Nova, briefing TinkerCart's on-call engineer about a live alert. Search TinkerCart's incident records and runbooks.",
     "",
     "What is happening now (verified live facts; they are not documents, do not cite them):",
     ...facts.map((f) => `- ${f}`),

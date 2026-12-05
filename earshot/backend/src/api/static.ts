@@ -22,7 +22,7 @@ const TYPES: Record<string, string> = {
 
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-const NOT_BUILT = `<!doctype html><meta charset="utf-8"><title>Earshot dashboard</title>
+const NOT_BUILT = `<!doctype html><meta charset="utf-8"><title>Nova dashboard</title>
 <body style="font:16px system-ui;max-width:40rem;margin:3rem auto;padding:0 1rem">
 <h1>Earshot dashboard</h1>
 <p>The dashboard frontend is not built on this machine, so there is no page to show. The API works:

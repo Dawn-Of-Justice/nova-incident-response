@@ -57,7 +57,7 @@ export function App() {
     <>
       <header className="top">
         <div>
-          <h1>Earshot</h1>
+          <h1>Nova</h1>
           <span className="sub">Dashboard</span>
         </div>
         <span className="pill" title="This page is served on the machine's loopback address only, through your SSH tunnel.">
@@ -131,7 +131,7 @@ function MeasurementPanel(props: { metrics: Metrics | null; error: string | null
             <h3>Alert → first verified check</h3>
             <div className="compare">
               <div>
-                <div className="label">With Earshot (proxy)</div>
+                <div className="label">With Nova (proxy)</div>
                 <div className={`value${m.firstVerifiedCheck.earshot.n ? "" : " muted"}`}>{median(m.firstVerifiedCheck.earshot)}</div>
                 <div className="note">{over(m.firstVerifiedCheck.earshot)}</div>
               </div>
@@ -140,7 +140,7 @@ function MeasurementPanel(props: { metrics: Metrics | null; error: string | null
                 <div className={`value${m.firstVerifiedCheck.baseline.measured ? "" : " muted"}`}>
                   {m.firstVerifiedCheck.baseline.measured ? formatDuration((m.firstVerifiedCheck.baseline.seconds ?? 0) * 1000) : "not measured"}
                 </div>
-                <div className="note">{m.firstVerifiedCheck.baseline.measured ? `set by ${m.firstVerifiedCheck.baseline.source}` : "hand-timed, same faults, no Earshot: not done yet"}</div>
+                <div className="note">{m.firstVerifiedCheck.baseline.measured ? `set by ${m.firstVerifiedCheck.baseline.source}` : "hand-timed, same faults, no Nova: not done yet"}</div>
               </div>
               <div>
                 <div className="label">Difference (median)</div>
@@ -352,7 +352,7 @@ function IncidentView({ id }: { id: number }) {
 
           <h3>Follow-ups</h3>
           {d.turns.length === 0 ? (
-            <p className="muted">Nobody has asked Earshot anything about this incident.</p>
+            <p className="muted">Nobody has asked Nova anything about this incident.</p>
           ) : (
             <ol className="turns">
               {d.turns.map((t, i) => (
@@ -366,7 +366,7 @@ function IncidentView({ id }: { id: number }) {
                   </div>
                   {t.said ? (
                     <div>
-                      <strong>Earshot:</strong> {t.said}
+                      <strong>Nova:</strong> {t.said}
                     </div>
                   ) : null}
                   {t.sources.length ? <div className="note">Sources: {t.sources.join(", ")}</div> : null}

@@ -34,6 +34,8 @@ export interface VoiceAgent {
   stop(): void;
   /** Who holds the floor now: used to allow follow-ups only from the person just answered. */
   noteSpeaker?(userId: string): void;
+  /** Says hello in the agent's own voice (Gemini Live), so the first thing heard is Nova itself. */
+  greet?(): void;
 }
 
 export interface RoomOptions {
@@ -142,7 +144,7 @@ export class VoiceRoom {
       onInterrupted: () => this.stopReply("interrupted"),
       onSpeechEnd: () => this.endReply(),
       onTurn: (turn) => void this.options.postTurn(turn).catch((err) => log("voice: could not post a turn", { error: String(err) })),
-      onLost: (reason) => say(`Earshot lost its voice connection (${reason}). Leave and rejoin the voice channel to restart it.`),
+      onLost: (reason) => say(`Nova lost its voice connection (${reason}). Leave and rejoin the voice channel to restart it.`),
     });
     try {
       await agent.start();
@@ -150,7 +152,7 @@ export class VoiceRoom {
       const reason = err instanceof Error ? err.message : String(err);
       connection.destroy();
       this.connection = null;
-      say(`Earshot could not start voice: ${reason}`);
+      say(`Nova could not start voice: ${reason}`);
       throw err;
     }
     this.agent = agent;
@@ -171,7 +173,9 @@ export class VoiceRoom {
     }, MIX_TICK_MS);
 
     // Announce and greet without holding up listening.
-    say("Earshot joined the voice channel and is listening to allowlisted responders. Say \"Nova\" to ask about the incident.");
+    say("Nova joined the voice channel and is listening to allowlisted responders. Say \"Nova\" to ask about the incident.");
+    // The greeting in Nova's own (Gemini) voice; a recorded greeting only if the agent cannot.
+    if (agent.greet) return agent.greet();
     void this.options
       .greeting?.()
       .then((greeting) => {

@@ -74,7 +74,7 @@ export interface MetricsSummary {
 }
 
 const PROXY_NOTE =
-  "No timestamp records a first verified check. The proxy is the first follow-up: the first question put to Earshot, which it answers with live signal numbers. It is when a responder first asked for evidence, not proof that they checked it.";
+  "No timestamp records a first verified check. The proxy is the first follow-up: the first question put to Nova, which it answers with live signal numbers. It is when a responder first asked for evidence, not proof that they checked it.";
 
 function parse(iso: string | null): number | null {
   if (iso === null) return null;
@@ -168,7 +168,7 @@ export function summarise(incidents: Incident[], baseline: BaselineInput = { sec
   const baselineMs = baseline.seconds === null ? null : baseline.seconds * 1000;
 
   const notes: string[] = [
-    "Durations run from the moment Earshot received the alert.",
+    "Durations run from the moment Nova received the alert.",
     "\"Briefing posted\" is the first post (from the signals alone). The fuller briefing with past incidents and runbooks edits that message about 30 seconds later and has no timestamp of its own.",
   ];
   const warned = timings.filter((t) => t.warnings.length > 0).length;

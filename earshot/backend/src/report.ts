@@ -96,7 +96,7 @@ export function buildPostmortem(incident: Incident, draft: PostmortemDraft, turn
   const base = (title: string) => ({
     title: clip(title, 256),
     color: GREEN,
-    footer: { text: `Earshot · incident #${incident.id} · draft postmortem` },
+    footer: { text: `Nova · incident #${incident.id} · draft postmortem` },
     timestamp: incident.resolvedAt ?? incident.startedAt,
   });
   const heading = `DRAFT postmortem · #${incident.id} ${incident.alertname} on ${incident.service}`;
@@ -105,7 +105,7 @@ export function buildPostmortem(incident: Incident, draft: PostmortemDraft, turn
   const typed = turns.filter((t) => t.kind === "typed").length;
   const conversation =
     turns.length === 0
-      ? "Nobody asked Earshot anything during this incident."
+      ? "Nobody asked Nova anything during this incident."
       : `${spoken} spoken exchange${spoken === 1 ? "" : "s"} and ${typed} typed question${typed === 1 ? "" : "s"}. The full transcript follows.`;
 
   const stale = draft.stale.map((s) => `**${s.title}** [${s.docId}] — owner: ${s.owner === NO_OWNER ? `_${NO_OWNER}_` : `**${s.owner}**`}. ${s.reason}`);
@@ -129,7 +129,7 @@ export function buildPostmortem(incident: Incident, draft: PostmortemDraft, turn
     { name: "Conversation", lines: [conversation] },
   ];
   const description =
-    "**Draft.** Earshot wrote this from what it recorded; check it before it is filed. " +
+    "**Draft.** Nova wrote this from what it recorded; check it before it is filed. " +
     (incident.resolvedAt
       ? `Fired ${at(incident.startedAt)}, resolved ${at(incident.resolvedAt)}: **${duration(incident.startedAt, incident.resolvedAt)}**.`
       : `Fired ${at(incident.startedAt)}.`);
@@ -154,7 +154,7 @@ export function buildPostmortem(incident: Incident, draft: PostmortemDraft, turn
 
 function turnText(t: StoredTurn): string {
   if (t.kind === "typed") return `${at(t.at)} **Asked (typed):** “${t.heard}”`;
-  const lines = [`${at(t.at)} **Heard:** “${t.heard || "…"}”`, `**Earshot:** ${t.said}${t.interrupted ? " _(interrupted)_" : ""}`];
+  const lines = [`${at(t.at)} **Heard:** “${t.heard || "…"}”`, `**Nova:** ${t.said}${t.interrupted ? " _(interrupted)_" : ""}`];
   if (t.sources.length) lines.push(`-# Sources: ${t.sources.join(" ")}`);
   return lines.join("\n");
 }

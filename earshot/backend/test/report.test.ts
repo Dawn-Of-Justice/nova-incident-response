@@ -62,7 +62,7 @@ test("the postmortem is titled a draft and tells the incident's story, with ever
   const lines = timeline!.description.split("\n");
   assert.equal(lines.length, 6, "alert, briefing, responder, two questions, resolve");
   assert.match(lines[0]!, /^\*\*1\.\*\* <t:\d+:t> Alert fired: CheckoutTimeoutsHigh on checkout-api · \[Alert\]$/);
-  assert.match(lines[2]!, /First responder arrived, 2 min after the alert · Earshot log$/);
+  assert.match(lines[2]!, /First responder arrived, 2 min after the alert · Nova log$/);
   assert.match(lines[3]!, /Asked aloud: “Earshot, is it the workers\?”.*· voice transcript 17:25 UTC \[Signal 1\]$/);
   assert.match(lines[4]!, /Asked in the channel: “rollback\?” · typed question 17:26 UTC$/);
 });
@@ -70,7 +70,7 @@ test("the postmortem is titled a draft and tells the incident's story, with ever
 test("a quiet incident says nobody asked, and has no transcript", async () => {
   const messages = buildPostmortem(incident, await draftFor([]), []);
   const summary = messages[0]!.embeds[0]!;
-  assert.match(summary.fields.find((f) => f.name === "Conversation")!.value, /Nobody asked Earshot anything/);
+  assert.match(summary.fields.find((f) => f.name === "Conversation")!.value, /Nobody asked Nova anything/);
   assert.deepEqual(buildTranscript([]), []);
 });
 

@@ -90,7 +90,7 @@ export function toMessage(incident: Incident, briefing: Briefing, alertLink = ""
   }
 
   const briefedAfter = incident.briefingPostedAt ? seconds(incident.alertReceivedAt, incident.briefingPostedAt) : null;
-  const footer = [`Earshot · incident #${incident.id}`, briefedAfter !== null ? `briefed ${briefedAfter}s after the alert` : ""]
+  const footer = [`Nova · incident #${incident.id}`, briefedAfter !== null ? `briefed ${briefedAfter}s after the alert` : ""]
     .filter(Boolean)
     .join(" · ");
 

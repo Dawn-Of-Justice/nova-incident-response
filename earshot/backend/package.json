@@ -17,7 +17,8 @@
     "probe-speech": "node --env-file-if-exists=.env scripts/probe-speech.ts",
     "voice-check": "node --env-file-if-exists=.env scripts/voice-check.ts",
     "probe-live": "node --env-file-if-exists=.env scripts/probe-live.ts",
-    "seed-discord": "node --env-file-if-exists=.env scripts/seed-discord.ts"
+    "seed-discord": "node --env-file-if-exists=.env scripts/seed-discord.ts",
+    "probe-greeting": "node --env-file-if-exists=.env scripts/probe-greeting.ts"
   },
   "dependencies": {
     "@discordjs/opus": "^0.11.0",
