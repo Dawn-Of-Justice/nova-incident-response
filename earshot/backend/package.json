@@ -11,7 +11,9 @@
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "probe": "node --env-file-if-exists=.env scripts/probe-stream-assist.ts",
-    "send": "node --env-file-if-exists=.env scripts/send-fixture.ts"
+    "send": "node --env-file-if-exists=.env scripts/send-fixture.ts",
+    "evidence": "node --env-file-if-exists=.env scripts/show-evidence.ts",
+    "fake-prometheus": "node scripts/fake-prometheus.ts"
   },
   "dependencies": {
     "google-auth-library": "^10.0.0"

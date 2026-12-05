@@ -40,14 +40,21 @@ const dataStore = `projects/${projectNumber}/locations/${location}/collections/d
 
 const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
 const client = await auth.getClient();
-const credentials = await auth.getCredentials().catch(() => ({}) as { client_email?: string });
 const token = (await client.getAccessToken()).token;
 
+// Ask Google whose token this is, rather than guessing from the credentials file: with
+// impersonation the file is the user's, but the calls are made as the service account.
+const info = (await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${token}`)
+  .then((r) => r.json())
+  .catch(() => ({}))) as { email?: string };
+const identity = info.email ?? "(unknown: Google did not say)";
+const isServiceAccount = identity.endsWith(".gserviceaccount.com");
+
 console.log("== Who is calling (Q1)");
-console.log(`   identity: ${credentials.client_email ?? "(not a service account: user or ADC credentials)"}`);
-if (!credentials.client_email) {
-  console.log("   NOTE: this run does not answer Q1. Q1 is about a service account; set");
-  console.log("   GOOGLE_APPLICATION_CREDENTIALS to the server's key file and run again.");
+console.log(`   identity: ${identity}${isServiceAccount ? "  (service account)" : ""}`);
+if (!isServiceAccount) {
+  console.log("   NOTE: this run does not answer Q1, which is about a service account. Sign in with");
+  console.log("   gcloud auth application-default login --impersonate-service-account <earshot-server email>");
 }
 console.log(`   endpoint: ${endpoint}`);
 console.log(`   filter:   ${filter ?? "(none)"}`);

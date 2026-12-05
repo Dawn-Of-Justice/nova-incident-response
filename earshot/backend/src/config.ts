@@ -5,6 +5,7 @@ export type SignatureMode = "timestamp" | "body";
 export interface Config {
   port: number;
   dbPath: string;
+  prometheusUrl: string;
   grafana: {
     secret: string;
     signatureMode: SignatureMode;
@@ -28,6 +29,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port: Number(env.PORT ?? 3001),
     dbPath: env.EARSHOT_DB_PATH ?? "data/earshot.sqlite",
+    prometheusUrl: env.PROMETHEUS_URL ?? "http://localhost:9090",
     grafana: {
       secret: required(env, "GRAFANA_WEBHOOK_SECRET"),
       signatureMode: signatureMode(env.GRAFANA_SIGNATURE_MODE),
