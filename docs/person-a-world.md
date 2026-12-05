@@ -13,13 +13,71 @@ Read [contract.md](contract.md) first. Everything you expose to Person B is defi
 
 ---
 
+## The cut for 5-6 December — build this, nothing else
+
+Prototype development closes on 6 December. The sections below this one describe the full
+world; this section is what gets built now. Anything not listed here waits.
+
+**Build, in this order:**
+
+1. **Gemini Enterprise with B, first.** Project, billing, edition (Q2), app, data store.
+   Import one throwaway HTML document so B can settle Q1 and Q3 while you build.
+2. **The shop**, with checkout waiting for its order (contract section 4), plus `loadgen`,
+   Prometheus and Grafana. Only the metrics in contract section 4.
+3. **One fault: `workers-stall`.** Admin API with `GET /faults`, `POST /faults/<name>/start`,
+   `POST /faults/<name>/stop` and `GET /owners`. No CLI wrapper; `curl` is enough.
+4. **One paging rule: `CheckoutTimeoutsHigh`**, and the webhook contact point at
+   `http://host.docker.internal:3001/hooks/grafana`. Catch one real request, compare it with
+   `fixtures/alert-firing.json`, and replace the fixture with the real body if they differ
+   (that is a contract change: tell B). This also answers Q5.
+5. **Six documents**, loaded into the data store:
+   - `inc-2026-014` (August) — checkout timeouts from stalled workers; restarting the workers
+     restored service. Its metadata line is already in `fixtures/metadata.sample.jsonl`.
+   - `inc-2026-019` (early October) — checkout timeouts during a payments slowdown; the
+     restart made it worse. This is why the runbook changed on 20 October.
+   - `rb-checkout-timeouts-v2` — superseded; says restart the workers first.
+   - `rb-checkout-timeouts-v3` — current; says check queue depth and payments latency first.
+   - one near-miss incident: same symptoms, different cause (database pool).
+   - `own-services`.
+6. **Make it feel like on-call.** The demo should look like a night an engineer remembers,
+   not a test harness. Four cheap things do most of that:
+   - **The alert storm.** Add the two `ticket` rules this fault trips (`WorkersNotProcessing`,
+     `OrderQueueBacklog`) and route `severity=ticket` to a Grafana Discord contact point in
+     an `#alerts` channel. Raw red notifications pile up there while Earshot posts one calm
+     briefing in the incident channel. That contrast is the pitch. (`severity=page` still
+     goes only to the Earshot webhook.)
+   - **A dashboard worth staring at.** Five panels: checkout p95, error share, queue depth,
+     workers active and processed rate, payments p95. Traffic with a daily shape and jitter,
+     so the lines look lived-in before the fault bends them.
+   - **Logs that scroll.** Each service logs one line per request; during the fault
+     `docker compose logs -f` fills with `504 upstream timeout order=...`.
+   - **Records that read like people wrote them.** Even with six documents: UTC minute
+     stamps, a wrong first guess, one terse record, one open action item (see A5).
+7. **Joint run** with B: start the fault, see the briefing, stop the fault, see it resolve.
+
+**If there is time left**, in this order: `payments-slow` (it makes the "which check first"
+point on video), then `novel-disk-full`.
+
+**Not in the cut:** `bad-deploy`, `db-pool-exhausted`, `GET /deploys` and the deploy history,
+the other three alert rules, the rest of the corpus, the Markdown build script (write the six
+HTML files and `metadata.jsonl` by hand), A7.
+
+**Done for the cut means:** `docker compose up` brings the world up; `workers-stall` fires
+`CheckoutTimeoutsHigh` and it clears after stop; the six documents answer a search in the
+Gemini Enterprise console.
+
+---
+
 ## What to build
 
 ### A1. The shop ("Kirana Cart")
 
 Three small processes plus a database, in one `docker-compose.yml`:
 
-- `checkout-api` — HTTP: `POST /orders` writes an order row and enqueues a job; `GET /orders/:id`.
+- `checkout-api` — HTTP: `POST /orders` writes an order row, enqueues a job and **waits for a
+  worker to finish it** (10 s timeout, then `504`); `GET /orders/:id`. The wait is what makes
+  worker and payment trouble visible to customers (contract section 4). When the wait times
+  out, drop that job, so the queue drains and the alert clears soon after a fault stops.
 - `order-queue` — Redis (or a table in the database; pick the simpler).
 - `order-workers` — take a job, call the payments gateway, mark the order paid.
 - `orders-db` — Postgres or SQLite.
@@ -34,22 +92,24 @@ fine; Node keeps it the same as Earshot.
 - Prometheus scraping every process (port 9090).
 - Grafana (port 3000) with one "shop overview" dashboard and **alert rules**, each with the
   labels and annotations from contract section 2.
-- One contact point of type webhook → Earshot, with the HMAC secret and timestamp header
-  from the contract. Provision all of it from files (`grafana/provisioning/`) so it rebuilds
+- One contact point of type webhook → Earshot at `http://host.docker.internal:3001/hooks/grafana`
+  (not `localhost`, which inside the Grafana container is the container), with the HMAC
+  secret and timestamp header from the contract. Provision all of it from files (`grafana/provisioning/`) so it rebuilds
   from nothing.
 - Notification policy: group by `alertname, service`; short timings for demos
   (`group_wait 10s`, `group_interval 1m`).
 
-Suggested alert rules:
+Suggested alert rules. Only the `checkout-api` rules page (contract section 1); the rest are
+`ticket`, so one fault gives one briefing:
 
-| `alertname` | `service` | Fires when |
-|---|---|---|
-| `CheckoutTimeoutsHigh` | `checkout-api` | p95 latency > 2 s for 3 min |
-| `CheckoutErrorRateHigh` | `checkout-api` | 5xx share > 5% for 2 min |
-| `OrderQueueBacklog` | `order-queue` | `queue_depth` > 500 for 3 min |
-| `WorkersNotProcessing` | `order-workers` | processed rate = 0 for 2 min while queue > 0 |
-| `DbPoolSaturated` | `orders-db` | in-use / size > 0.9 for 2 min |
-| `PaymentsLatencyHigh` | `payments-gateway` | p95 > 3 s for 3 min |
+| `alertname` | `service` | `severity` | Fires when |
+|---|---|---|---|
+| `CheckoutTimeoutsHigh` | `checkout-api` | `page` | p95 latency > 2 s for 3 min |
+| `CheckoutErrorRateHigh` | `checkout-api` | `page` | 5xx share, not counting `504`, > 5% for 2 min |
+| `OrderQueueBacklog` | `order-queue` | `ticket` | `queue_depth` > 500 for 3 min |
+| `WorkersNotProcessing` | `order-workers` | `ticket` | processed rate = 0 for 2 min while queue > 0 |
+| `DbPoolSaturated` | `orders-db` | `ticket` | in-use / size > 0.9 for 2 min |
+| `PaymentsLatencyHigh` | `payments-gateway` | `ticket` | p95 > 3 s for 3 min |
 
 ### A3. The failure switchboard
 

@@ -17,7 +17,8 @@ The project has two halves, one per person. They meet only at the contract.
 
 1. [docs/contract.md](docs/contract.md) — the only things both halves depend on. Change it
    together, never alone.
-2. Your own brief (table above).
+2. Your own brief (table above). Each opens with **the cut for 5-6 December**: build that
+   and nothing else until it runs end to end.
 3. [docs/open-questions.md](docs/open-questions.md) — what is not yet known, and who finds out.
 4. `docs/research/` — what we looked up, with sources:
    - [gemini-enterprise.md](docs/research/gemini-enterprise.md) — the API, data stores, agents, licences

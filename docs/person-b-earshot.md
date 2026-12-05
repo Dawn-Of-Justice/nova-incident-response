@@ -15,6 +15,51 @@ world exists.
 
 ---
 
+## The cut for 5-6 December — build this, nothing else
+
+Prototype development closes on 6 December. The sections below this one describe the full
+product; this section is what gets built now. Anything not listed here waits.
+
+**Build, in this order:**
+
+1. **Settle Q1, Q2 and Q3 with A before any other code.** One `streamAssist` call from a
+   script against one throwaway document: does the server's identity work, and do citations
+   come back filled? If Q1 fails, use the fallback in
+   [open-questions.md](open-questions.md). If Q3 fails, cite by document id yourself: ask the
+   model to name the ids it used and check them against the six known ids.
+2. **Webhook.** `POST /hooks/grafana`: raw body, HMAC and timestamp check, `2xx` at once.
+   Skip `ticket` payloads. One incident per `groupKey`; a repeat updates it. Listen on all
+   interfaces (`0.0.0.0`), and confirm with one `curl` from inside the Grafana container
+   that `host.docker.internal:3001` reaches it. SQLite or a file,
+   whichever is quicker. The fixtures carry no signature, so the test signs
+   `fixtures/alert-firing.json` itself with a test secret, then checks that a changed body
+   and an old timestamp are rejected.
+3. **Evidence.** Four Prometheus queries around `startsAt`: checkout p95, `queue_depth`,
+   worker processed rate, payments p95. Reduce each to one sentence.
+4. **Briefing, path 1.** The fixed five-part shape from B3. One try; if it fails, post the
+   alert's own facts with "briefing unavailable".
+5. **Discord, text.** Post the briefing in one channel (id from env), edit it on `resolved`,
+   answer `/ask <question>` in the incident's session.
+6. **One spoken follow-up.** `/listen` opens the microphone for the person who ran it until
+   they stop talking → Speech-to-Text → the same agent call as `/ask` → Text-to-Speech →
+   played in the voice channel and posted as text. The video needs this: voice is the
+   hackathon's focus.
+7. **Joint run** with A, then record the video from it.
+
+**Allowlist in the cut:** a list of Discord user ids in env. Only they may use `/ask` and
+`/listen`, and the bot subscribes to audio only from them.
+
+**Not in the cut:** the dashboard (B6), measurement (B7), all of B8, the wake word, Gemini
+Live, path 2, channel pairing, the retrying job queue, interruption of playback, and
+`GET /deploys` (A is not building it yet).
+
+**Done for the cut means:** replaying the firing fixture twice gives one message; a bad
+signature is rejected; a real `workers-stall` produces a briefing that cites the past
+incident and the current runbook and does not recommend the superseded step; one spoken
+question gets a spoken, sourced answer.
+
+---
+
 ## What to build
 
 ### B0. Foundation (new, because we start fresh)
@@ -101,7 +146,9 @@ world reachable from Google Cloud (a tunnel, or deploy the world).
 
 Whichever path, the agent's behaviour is the same three steps from the deck:
 
-- **Retrieve** — similar resolved incidents (same service or same symptoms) and the
+- **Retrieve** — similar resolved incidents (matched on symptoms, **not** filtered by
+  service: the alert's service is where the symptom shows, the record's is where the cause
+  was; see contract section 3) and the
   **current** runbook for the alert's `runbook_id`; also fetch superseded versions so they can
   be compared, never followed.
 - **Compare** — what fixed it before, against what the current runbook says. Flag a conflict
@@ -118,13 +165,21 @@ Whichever path, the agent's behaviour is the same three steps from the deck:
 
 Rules to hold the agent to:
 
+- **Two kinds of source.** Gemini Enterprise can only cite documents in the data store. The
+  alert and the metrics are not in it, so Earshot tags those itself: each alert fact and
+  signal sentence is passed in with a tag (`[Alert]`, `[Signal 1]`, ...) and the model is
+  told to keep the tag when it uses the fact. Document citations come from
+  `textGroundingMetadata`.
 - A sentence without a source is removed or moved under "Still open".
 - **No reliable match → say so.** State what the alert establishes, what evidence is
   missing, and leave the cause open. The `novel-disk-full` fault tests this.
 - Never present a superseded runbook's step as the thing to do.
 - Never state a cause as confirmed unless a signal confirms it.
-- Check citations in code after generation: every cited document id must be one that
-  retrieval actually returned.
+- Check citations in code after generation. On path 1 retrieval happens inside the call, so
+  "it was retrieved" proves nothing. Load the id list and each runbook's `status` from
+  `gs://$CORPUS_BUCKET/corpus/metadata.jsonl` (contract section 3), then check that every
+  cited document is one of those ids, that every `[Signal n]` tag is one Earshot sent, and that the "First check now"
+  line cites a runbook whose `status` is `current`.
 
 ### B4. Delivery and voice
 
@@ -149,7 +204,10 @@ Rules to hold the agent to:
   them, and only they may trigger a question or a typed follow-up.
 - **Channel pairing:** admin maps service(s) → Discord channel → corpus. A briefing for an
   unpaired service goes to a default channel, never to a random one.
-- The agent answers only from the paired data store (`dataStoreSpecs`), with web grounding off.
+- The agent answers only from the app's data store, with web grounding off. The app has one
+  store, and `dataStoreSpecs` is only considered for apps with several
+  ([research/gemini-enterprise.md](research/gemini-enterprise.md)), so filters go in the
+  top-level `vertexAiSearchSpec.filter`.
 
 ### B6. Dashboard
 
@@ -204,7 +262,7 @@ Each reuses the incident session and the briefing shape.
 
 - Replaying `fixtures/alert-firing.json` twice produces one incident and one message.
 - A bad signature or an old timestamp is rejected.
-- Every sentence of a briefing carries a source that retrieval returned.
+- Every sentence of a briefing carries a source: a corpus document, or a tag Earshot sent.
 - `novel-disk-full` produces a briefing that leaves the cause open.
 - A spoken follow-up is answered in the same incident's context, and a new trigger
   interrupts the answer.
