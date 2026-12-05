@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS incidents (
   briefing_posted_at      TEXT,
   first_responder_seen_at TEXT,
   first_followup_at       TEXT,
+  briefing_json           TEXT,
   updated_at              TEXT NOT NULL
 );
 -- At most one open incident per groupKey; a groupKey may fire again after it resolves.
@@ -130,6 +131,9 @@ export class IncidentStore {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    // Columns added after the first version: add them to databases made before.
+    const columns = (this.db.prepare("PRAGMA table_info(incidents)").all() as Row[]).map((r) => String(r.name));
+    if (!columns.includes("briefing_json")) this.db.exec("ALTER TABLE incidents ADD COLUMN briefing_json TEXT");
   }
 
   close(): void {
@@ -195,6 +199,45 @@ export class IncidentStore {
         "UPDATE incidents SET discord_message_id = ?, briefing_posted_at = COALESCE(briefing_posted_at, ?), updated_at = ? WHERE id = ?",
       )
       .run(messageId, postedAt, new Date().toISOString(), id);
+  }
+
+  /** The open incident a question in the channel is about: the most recent one (brief B4). */
+  findLatestOpen(): Incident | null {
+    const row = this.db
+      .prepare("SELECT * FROM incidents WHERE status = 'firing' ORDER BY started_at DESC, id DESC LIMIT 1")
+      .get() as Row | undefined;
+    return row ? toIncident(row) : null;
+  }
+
+  findByDiscordMessage(messageId: string): Incident | null {
+    const row = this.db.prepare("SELECT * FROM incidents WHERE discord_message_id = ?").get(messageId) as Row | undefined;
+    return row ? toIncident(row) : null;
+  }
+
+  setBriefing(id: number, briefingJson: string): void {
+    this.db
+      .prepare("UPDATE incidents SET briefing_json = ?, updated_at = ? WHERE id = ?")
+      .run(briefingJson, new Date().toISOString(), id);
+  }
+
+  getBriefing(id: number): string | null {
+    const row = this.db.prepare("SELECT briefing_json FROM incidents WHERE id = ?").get(id) as Row | undefined;
+    return (row?.briefing_json as string | null) ?? null;
+  }
+
+  /** Measurement (B7): only the first time counts. Returns true if this call set it. */
+  markFirstResponder(id: number, at: string): boolean {
+    const r = this.db
+      .prepare("UPDATE incidents SET first_responder_seen_at = ?, updated_at = ? WHERE id = ? AND first_responder_seen_at IS NULL")
+      .run(at, new Date().toISOString(), id);
+    return Number(r.changes) > 0;
+  }
+
+  markFirstFollowup(id: number, at: string): boolean {
+    const r = this.db
+      .prepare("UPDATE incidents SET first_followup_at = ?, updated_at = ? WHERE id = ? AND first_followup_at IS NULL")
+      .run(at, new Date().toISOString(), id);
+    return Number(r.changes) > 0;
   }
 
   setGeSession(id: number, session: string): void {
