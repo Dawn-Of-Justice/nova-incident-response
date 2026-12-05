@@ -57,6 +57,7 @@ const bot = config.discord ? new DiscordBot(config.discord, log, voice) : null;
 // The briefing agent: Gemini Enterprise over TinkerCart's corpus (brief B3). Needs the app, the
 // data store and the bucket holding metadata.jsonl; without them briefings stay evidence-only.
 const env = process.env;
+const corpus = env.CORPUS_BUCKET ? createCorpus(env.CORPUS_BUCKET) : undefined;
 const agent =
   env.GCP_PROJECT_ID && env.GCP_PROJECT_NUMBER && env.GE_APP_ID && env.GE_DATA_STORE_ID && env.CORPUS_BUCKET
     ? createAgent({
@@ -68,7 +69,7 @@ const agent =
           dataStoreId: env.GE_DATA_STORE_ID,
           model: env.GE_MODEL || "gemini-2.5-flash",
         }),
-        corpus: createCorpus(env.CORPUS_BUCKET),
+        corpus: corpus!,
         log,
       })
     : undefined;
@@ -80,11 +81,11 @@ const postmortem = createPostmortem({
   ...(env.GCP_PROJECT_ID
     ? { model: createGeminiModel({ project: env.GCP_PROJECT_ID, location: env.POSTMORTEM_LOCATION || DEFAULT_LOCATION, model: env.POSTMORTEM_MODEL || DEFAULT_MODEL }) }
     : {}),
-  ...(env.CORPUS_BUCKET ? { corpus: createCorpus(env.CORPUS_BUCKET) } : {}),
+  ...(corpus ? { corpus } : {}),
   log,
 });
 
-const pipeline = createPipeline({ store, prometheus, delivery: bot ?? logDelivery(log), log, postmortem, ...(agent ? { agent } : {}) });
+const pipeline = createPipeline({ store, prometheus, delivery: bot ?? logDelivery(log), log, postmortem, ...(agent ? { agent } : {}), ...(corpus ? { corpus } : {}) });
 if (bot) {
   bot.handlers = pipeline;
   await bot.start();
