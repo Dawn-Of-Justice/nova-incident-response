@@ -137,7 +137,7 @@ export function sayService(service: string): string {
 /** One evidence sentence made fit to hear: no tags, no markdown, units spoken. */
 export function sayable(sentence: string): string {
   return sentence
-    .replace(/\[(Alert|Signal [\d–-]+)\]/g, "")
+    .replace(/\[(Alert|Signal [\d–-]+|(?:inc|rb|own|dep)-[a-z0-9-]+)\]/g, "")
     .replace(/[*_>`•]/g, "")
     .replace(/(\d) jobs\/s\b/g, "$1 jobs per second")
     .replace(/(\d) s\b/g, "$1 seconds")

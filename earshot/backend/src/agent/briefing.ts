@@ -25,6 +25,8 @@ export interface Source {
 
 export interface Briefing {
   kind: "evidence-only" | "full" | "unavailable";
+  /** Set while Gemini Enterprise is being asked; the message says so until the full briefing lands. */
+  consulting?: boolean;
   sections: Partial<Record<SectionHeading, string[]>>;
   stillOpen: string[];
   sources: Source[];

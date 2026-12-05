@@ -8,6 +8,9 @@ import { createPrometheusClient } from "./evidence/prometheus.ts";
 import { createEarshotServer } from "./http/server.ts";
 import { IncidentStore } from "./intake/store.ts";
 import { createPipeline, logDelivery } from "./pipeline.ts";
+import { createAgent } from "./agent/agent.ts";
+import { createCorpus } from "./agent/corpus.ts";
+import { createEnterprise } from "./agent/enterprise.ts";
 import { createGoogleSpeech, DEFAULT_PHRASES } from "./voice/google.ts";
 import { speechConfigFrom } from "./voice/settings.ts";
 
@@ -50,7 +53,27 @@ if (config.discord && process.env.GCP_PROJECT_ID && voiceMode !== "off") {
 }
 
 const bot = config.discord ? new DiscordBot(config.discord, log, voice) : null;
-const pipeline = createPipeline({ store, prometheus, delivery: bot ?? logDelivery(log), log });
+// The briefing agent: Gemini Enterprise over TinkerCart's corpus (brief B3). Needs the app, the
+// data store and the bucket holding metadata.jsonl; without them briefings stay evidence-only.
+const env = process.env;
+const agent =
+  env.GCP_PROJECT_ID && env.GCP_PROJECT_NUMBER && env.GE_APP_ID && env.GE_DATA_STORE_ID && env.CORPUS_BUCKET
+    ? createAgent({
+        enterprise: createEnterprise({
+          projectId: env.GCP_PROJECT_ID,
+          projectNumber: env.GCP_PROJECT_NUMBER,
+          location: env.GE_LOCATION || "global",
+          appId: env.GE_APP_ID,
+          dataStoreId: env.GE_DATA_STORE_ID,
+          model: env.GE_MODEL || "gemini-2.5-flash",
+        }),
+        corpus: createCorpus(env.CORPUS_BUCKET),
+        log,
+      })
+    : undefined;
+log(agent ? "briefing agent on" : "briefing agent off: set GE_APP_ID, GE_DATA_STORE_ID, GCP_PROJECT_NUMBER and CORPUS_BUCKET");
+
+const pipeline = createPipeline({ store, prometheus, delivery: bot ?? logDelivery(log), log, ...(agent ? { agent } : {}) });
 if (bot) {
   bot.handlers = pipeline;
   await bot.start();

@@ -68,12 +68,13 @@ export function toMessage(incident: Incident, briefing: Briefing, alertLink = ""
   const status = resolved
     ? `**Resolved** at ${hhmm(resolvedS)} (${local(resolvedS)}), after ${minutes(incident.startedAt, incident.resolvedAt!)}.`
     : `**Firing** since ${hhmm(startedS)} (${local(startedS, true)}).`;
-  const note =
-    briefing.kind === "evidence-only"
-      ? "\nFirst briefing from the alert and the metrics. Past incidents and runbooks are not consulted yet."
+  const note = briefing.consulting
+    ? "\nFirst briefing from the alert and the metrics. *Consulting past incidents and runbooks…*"
+    : briefing.kind === "evidence-only"
+      ? "\nBriefing from the alert and the metrics. Past incidents and runbooks were not consulted."
       : briefing.kind === "unavailable"
         ? "\nThe full briefing could not be built; these are the alert's own facts."
-        : "";
+        : "\nFrom the alert, the metrics and TinkerCart's incident records and runbooks.";
 
   const fields: EmbedJson["fields"] = [];
   for (const heading of SECTION_HEADINGS) {

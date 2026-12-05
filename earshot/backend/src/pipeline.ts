@@ -5,13 +5,14 @@
 import { fromEvidence, unavailable, type Briefing } from "./agent/briefing.ts";
 import type { MessageJson } from "./discord/format.ts";
 import { toAnswer, toMessage } from "./discord/format.ts";
-import { gatherEvidence } from "./evidence/gather.ts";
+import { gatherEvidence, type Evidence } from "./evidence/gather.ts";
+import type { BriefingAgent } from "./agent/agent.ts";
 import type { PrometheusClient } from "./evidence/prometheus.ts";
 import { hhmm } from "./evidence/summarise.ts";
 import type { IntakeResult } from "./intake/intake.ts";
 import type { Incident, IncidentStore } from "./intake/store.ts";
 import { formatValue, SIGNALS } from "./evidence/signals.ts";
-import { sayAlertName, sayFor, sayService, saySignal } from "./voice/audio.ts";
+import { sayable, sayAlertName, sayFor, sayService, saySignal } from "./voice/audio.ts";
 import type { Turn } from "./voice/live.ts";
 import { buildReport, buildTranscript } from "./report.ts";
 
@@ -29,6 +30,8 @@ export interface PipelineDeps {
   delivery: Delivery;
   log: (message: string, fields?: Record<string, unknown>) => void;
   now?: () => Date;
+  /** Gemini Enterprise: past incidents and runbooks. Without it, briefings stay evidence-only. */
+  agent?: BriefingAgent;
 }
 
 export interface AskContext {
@@ -91,9 +94,10 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
   async function brief(incident: Incident): Promise<void> {
     const alerts = store.alerts(incident.id);
     let briefing: Briefing;
+    let evidence: Evidence | null = null;
     try {
-      const evidence = await gatherEvidence({ incident, alerts, prometheus, nowMs: now().getTime() });
-      briefing = fromEvidence(evidence, alerts[0]?.dashboardUrl ?? "");
+      evidence = await gatherEvidence({ incident, alerts, prometheus, nowMs: now().getTime() });
+      briefing = { ...fromEvidence(evidence, alerts[0]?.dashboardUrl ?? ""), ...(deps.agent ? { consulting: true } : {}) };
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       log("briefing failed, posting the alert's own facts", { incidentId: incident.id, error: reason });
@@ -105,6 +109,30 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
     const messageId = await delivery.post(toMessage({ ...incident, briefingPostedAt: postedAt }, briefing, alertLink(incident)));
     store.setDiscordMessage(incident.id, messageId, postedAt);
     log("briefing posted", { incidentId: incident.id, messageId, kind: briefing.kind });
+
+    // Step two: past incidents and runbooks from Gemini Enterprise (about 30 s), then the same
+    // message is edited into the full briefing. The quick one is already in front of people.
+    if (deps.agent && evidence) {
+      let full: Briefing;
+      try {
+        const consulted = await deps.agent.consult(evidence, briefing, alerts[0]?.annotations.runbook_id);
+        full = consulted.briefing;
+        if (consulted.session) store.setGeSession(incident.id, consulted.session);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        log("agent failed, keeping the evidence-only briefing", { incidentId: incident.id, error: reason });
+        full = {
+          ...briefing,
+          consulting: false,
+          stillOpen: briefing.stillOpen.map((l) =>
+            l.startsWith("Past incidents and the current runbook were not consulted") ? `Past incidents and runbooks could not be consulted: ${reason}` : l,
+          ),
+        };
+      }
+      store.setBriefing(incident.id, JSON.stringify(full));
+      await redraw(store.get(incident.id)!);
+      return;
+    }
 
     // The alert may have resolved while the briefing was being built.
     const fresh = store.get(incident.id)!;
@@ -143,10 +171,22 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
           : `firing since ${hhmm(Date.parse(incident.startedAt) / 1000)}`;
       const which = !context.replyToMessageId && open > 1 ? ` (the most recent of ${open} open incidents)` : "";
 
+      // What the briefing found in the records, if the agent has run: reused, so a follow-up
+      // (spoken ones especially) never waits on another Gemini Enterprise call.
+      const stored = store.getBriefing(incident.id);
+      const records = stored ? (JSON.parse(stored) as Briefing) : null;
+      const recordLines =
+        records?.kind === "full"
+          ? (["Seen before?", "What helped then", "First check now"] as const).flatMap((h) =>
+              (records.sections[h] ?? []).map((l) => `• **${h}** ${l}`),
+            )
+          : [];
       const lines = [
         `**About incident #${incident.id}**, ${incident.alertname} on ${incident.service}, ${state}${which}.`,
         `> ${question.replace(/\n/g, " ")}`,
-        "I can't answer from past incidents or runbooks yet: the corpus search is not connected. Here is what the signals show now:",
+        ...(recordLines.length
+          ? ["From TinkerCart's records:", ...recordLines, "What the signals show now:"]
+          : ["Past incidents and runbooks have not been consulted for this incident yet. What the signals show now:"]),
       ];
       // Spoken: about 15 seconds. Who and how long, at most two things that moved, one that
       // did not (that is what rules causes out), and where the rest is.
@@ -169,7 +209,10 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         lines.push(`Could not read the signals: ${err instanceof Error ? err.message : err}`);
         spoken.push("I could not read the signals.");
       }
-      spoken.push("No runbook check yet; details are in the channel.");
+      const firstCheck = records?.kind === "full" ? records.sections["First check now"]?.[0] : undefined;
+      spoken.push(
+        firstCheck ? `The current runbook says: ${sayable(firstCheck)} Details are in the channel.` : "No runbook check yet; details are in the channel.",
+      );
       return { text: toAnswer(lines), spoken: spoken.join(" ") };
     },
 

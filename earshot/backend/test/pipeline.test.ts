@@ -155,7 +155,7 @@ test("/ask goes to the latest open incident, marks the first follow-up, and is h
 
   assert.match(answer, /^\*\*About incident #1\*\*, CheckoutTimeoutsHigh on checkout-api, firing since 17:22 UTC\./);
   assert.match(answer, /> is it the workers\?/);
-  assert.match(answer, /can't answer from past incidents or runbooks yet/);
+  assert.match(answer, /Past incidents and runbooks have not been consulted for this incident yet/);
   assert.match(answer, /\[Signal 1\]/);
   assert.equal(store.list()[0]!.firstFollowupAt, new Date(clock.t).toISOString());
 
@@ -297,4 +297,77 @@ test("a database from before briefing_json existed is upgraded in place", async 
   store.setBriefing(result.incident.id, "{}");
   assert.equal(store.getBriefing(result.incident.id), "{}");
   store.close();
+});
+
+// ---------- step two: the briefing agent ----------
+
+import type { BriefingAgent } from "../src/agent/agent.ts";
+
+const FULL: Briefing = {
+  kind: "full",
+  sections: {
+    "Seen before?": ["Stalled order workers on 2026-08-14. [inc-2026-014]"],
+    "What helped then": ["Restarting the workers, after checking payments. [inc-2026-014]"],
+    "First check now": ["Check queue depth and worker throughput, then payments p95. [rb-checkout-timeouts-v3]"],
+  },
+  stillOpen: ["The cause is not established."],
+  sources: [{ tag: "[inc-2026-014]", title: "Checkout timeouts from stalled order workers", url: "https://wiki/inc-2026-014" }],
+};
+
+async function setupWithAgent(agent: BriefingAgent) {
+  const store = new IncidentStore(":memory:");
+  const delivery = new FakeDelivery();
+  const clock = { t: (ALERT_START_S + 120) * 1000 };
+  const pipeline = createPipeline({
+    store,
+    prometheus: createPrometheusClient(await fakePrometheusUrl(), 1000),
+    delivery,
+    log: () => {},
+    now: () => new Date(clock.t),
+    agent,
+  });
+  const receive = (name: string) => applyPayload(store, parseGrafanaPayload(fixtureJson(name)), new Date(clock.t));
+  return { store, delivery, pipeline, receive };
+}
+
+test("two steps: the quick briefing says it is consulting, then the same message becomes the full one", async () => {
+  const runbooks: (string | undefined)[] = [];
+  const { store, delivery, pipeline, receive } = await setupWithAgent({
+    consult: async (_e, base, runbookId) => (runbooks.push(runbookId), { briefing: { ...FULL, sections: { ...base.sections, ...FULL.sections } }, session: "sess-1" }),
+  });
+  await pipeline.onIntake(receive("alert-firing.json"));
+
+  assert.equal(delivery.posted.length, 1);
+  assert.match(delivery.posted[0]!.embeds[0]!.description, /Consulting past incidents and runbooks…/);
+  assert.equal(delivery.edits.length, 1, "edited in place, not a second message");
+  const full = delivery.edits[0]!;
+  assert.equal(full.id, "msg-1");
+  assert.match(full.message.embeds[0]!.description, /From the alert, the metrics and TinkerCart's incident records and runbooks/);
+  assert.match(field(full.message, "Seen before?"), /\[inc-2026-014\]/);
+  assert.match(field(full.message, "First check now"), /\[rb-checkout-timeouts-v3\]/);
+  assert.match(field(full.message, "What is happening"), /\[Alert\]/, "the evidence stays");
+  assert.deepEqual(runbooks, ["rb-checkout-timeouts"], "the alert's runbook_id is passed on");
+  assert.equal(store.list()[0]!.geSession, "sess-1", "kept for follow-ups");
+});
+
+test("if the agent fails, the quick briefing stays and says why the records were not consulted", async () => {
+  const { delivery, pipeline, receive } = await setupWithAgent({
+    consult: async () => {
+      throw new Error("streamAssist 503: unavailable");
+    },
+  });
+  await pipeline.onIntake(receive("alert-firing.json"));
+  const edited = delivery.edits[0]!.message;
+  assert.doesNotMatch(edited.embeds[0]!.description, /Consulting/);
+  assert.match(field(edited, "Still open"), /Past incidents and runbooks could not be consulted: streamAssist 503: unavailable/);
+});
+
+test("follow-ups reuse the records: /ask shows them and the spoken answer gives the first check", async () => {
+  const { pipeline, receive } = await setupWithAgent({ consult: async (_e, base) => ({ briefing: { ...FULL, sections: { ...base.sections, ...FULL.sections } }, session: null }) });
+  await pipeline.onIntake(receive("alert-firing.json"));
+  const answer = (await pipeline.ask("what does the runbook say?", "u1"))!;
+  assert.match(answer.text, /From TinkerCart's records:\n• \*\*Seen before\?\*\* Stalled order workers/);
+  assert.match(answer.text, /• \*\*First check now\*\* Check queue depth/);
+  assert.match(answer.spoken, /The current runbook says: Check queue depth and worker throughput, then payments p ninety-five\. Details are in the channel\.$/);
+  assert.doesNotMatch(answer.spoken, /\[/);
 });
