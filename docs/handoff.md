@@ -164,7 +164,7 @@ instead of taking the resolve time.
 | 5 | `#alerts` Discord contact point | **Built:** contact point `discord-alerts`, every non-`page` alert routed there, `page` still Earshot only. **Done and tested** 2026-12-06: webhook "Grafana" in `#alerts`, URL in the world VM's `.env`. One `workers-stall` posted `WorkersNotProcessing` and `OrderQueueBacklog` (firing, then resolved) to `#alerts`; the page went to the webhook only, not to Discord. Note: the channel topic says "page and ticket"; the routing sends tickets only, per contract section 1. Say if you want pages copied there too. |
 | 6 | `GET /deploys` in step with `#deploys` | **Agreed.** The deploy history will start from your three seeded releases (order-workers v18, payments-gateway client v7, checkout-api v41). |
 | 7 | Corpus in step with `#announcements` | **Done.** `rb-checkout-timeouts-v3` is current since 2026-10-20 and says check queue depth and payments latency before restarting; v2 is superseded; `inc-2026-019` tells the payments slowdown story. Payments p95 around 2 s for 20 minutes with no page is consistent: `PaymentsLatencyHigh` fires above 3 s for 3 min and is a ticket. |
-| 8 | Join the Discord server | A has joined (Miss_0705). On-call Engineer role and nickname still to do. |
+| 8 | Join the Discord server | **Done.** A has joined (Miss_0705) with the On-call Engineer role. Nickname optional. |
 
 ### Summary, 2026-12-06
 
@@ -182,9 +182,7 @@ there and pages still go only to the webhook (item 5).
    VM (`EARSHOT_WEBHOOK_URL`, Prometheus on `10.160.0.2:9090`), but after the switch every page
    goes to Earshot instead of A's test catcher, so Earshot must be up at `10.160.0.3:3001` with
    the same secret. Best done together with the secret, then one `workers-stall` as a joint run.
-4. **Give Miss_0705 the On-call Engineer role** (item 8), so A can talk to Earshot. A nickname
-   is optional.
-5. **Answer one question:** should pages also be copied to `#alerts`? Today it gets tickets
+4. **Answer one question:** should pages also be copied to `#alerts`? Today it gets tickets
    only, per contract section 1, although the channel topic says "page and ticket".
 
 **Next on A's side:** items 3 and 4 once the secret arrives; then the alert links in Discord,
