@@ -259,7 +259,7 @@ Nothing here needs a change on the world side, except the two runbook requests a
   postmortem: a timeline where every line has a source, what the records said, suggested
   follow-ups (checked in code against the timeline), and any superseded runbook the briefing
   had to warn about, flagged with its owner from `structData.owner`.
-- **Runbook navigator:** "Earshot, walk me through the runbook" reads the alert's current
+- **Runbook navigator:** "Nova, walk me through the runbook" reads the alert's current
   runbook one step at a time from the HTML in the bucket (v3 gives 7 steps, from the `<ol>`
   lists under each `<h2>`). Two requests for the runbook HTML:
   1. **Mark steps that need a person** with `data-human-check="true"` (or
@@ -271,3 +271,56 @@ Nothing here needs a change on the world side, except the two runbook requests a
      say so.
   Also keep the header "Status:" line in step with `metadata.jsonl`: Earshot refuses to walk a
   document whose own header says it is not current.
+
+### Earshot changes, 2026-12-06 (evening)
+
+All of this is deployed and was tried end to end with a test incident (#3): briefing posted in
+0.6 s, Nova in the voice bridge in 0.65 s, PagerDuty page accepted in 1.6 s; on resolve the page
+closed, Nova left, and the draft postmortem was posted.
+
+- **The assistant is now called Nova.** "Earshot" kept being misheard ("Harsha", "Ears hot",
+  "Dear shirt"), so the call word is "Nova". It is also the name in Discord messages, footers,
+  the postmortem and the dashboard. The product, repo and code stay Earshot. The bot's Discord
+  account is still "Earshot#6895" for now. In the voice room, say "Nova, ...".
+- **Paging through PagerDuty.** When an incident opens, Earshot pages the on-call engineer
+  through PagerDuty's Events API (account `tinkerbotics.pagerduty.com`, service "TinkerCart
+  Checkout"): one page per incident, with links to the voice bridge, the briefing and the
+  Grafana alert, closed automatically on resolve. Earshot sends it, not Grafana, so nothing
+  changes in your Grafana setup. Today only Salo is on the escalation policy.
+- **Nova waits in the voice bridge.** When an incident opens, Nova joins `incident-bridge` by
+  itself and gets ready, so whoever answers the page walks into a room where it is already
+  waiting. It greets the first person to join with the incident (what is firing, for how long,
+  what changed), stays while the incident is open, leaves once it resolves and the room is
+  empty, and gives up after 30 minutes with nobody there.
+- **Nova can be texted.** Anyone with the On-call Engineer role can write "Nova, ..." or
+  @mention it in `#incidents` or the voice channel's chat, reply to its messages, or DM it.
+- **Links and details go to the chat.** Asked for a link or "the details" by voice, Nova posts
+  the incident's real links (briefing, Grafana alert, dashboard, cited records) or the full
+  answer with sources in the voice channel's chat instead of reading them out. It also says
+  service names and times the way people do ("checkout A P I", "eight minutes ago").
+- **Dashboard** (incident list, the measurement numbers, a replay button): on the earshot VM at
+  `127.0.0.1:8080` only, reached through an IAP SSH tunnel:
+  `gcloud compute ssh earshot --zone asia-south1-a --tunnel-through-iap -- -L 8081:localhost:8080`,
+  then http://localhost:8081. (Port 8081 locally, because the world's own tunnel uses 8080.)
+  **The replay button runs a full real incident**, page included, marked `[TEST]`; resolve it
+  with the button next to it.
+- **Path 2** (an ADK agent registered in Gemini Enterprise) is built in `earshot/agent-adk/` but
+  off. It is not deployed: Google's docs say registered ADK agents may not be callable through
+  `streamAssist`, so the briefing agent stays on path 1 until that is tested.
+- **Model note:** called directly through Vertex, `gemini-2.5-flash` answers 404 on this project;
+  `gemini-3.5-flash` (location `global`) works and is used for the postmortem. Through Gemini
+  Enterprise, `gemini-2.5-flash` still works for the briefing agent.
+
+**Needed from Surya:**
+
+1. **The webhook switch** (from the reply above) is still the one thing between real faults and
+   all of this: `EARSHOT_WEBHOOK_URL=http://10.160.0.3:3001/hooks/grafana` and Prometheus on
+   `10.160.0.2:9090`. Until then only the dashboard's replay reaches Earshot, and briefings
+   have no live signals. Once it is done, every real `page` alert pages Salo's phone, so tell
+   him before the joint `workers-stall` run.
+2. **Do you want to be paged too?** If yes, tell Salo: he can invite you to the PagerDuty account
+   and add you to the "TinkerCart Checkout-ep" escalation policy (and you would install the
+   PagerDuty app). Not required for the demo.
+3. **`GET /deploys`** is still needed for the change investigator ("Nova, what changed?"); the
+   path 2 agent's deploys tool is a stub until it exists.
+4. **The runbook markup requests** above (human-check steps and alternatives) still stand.
