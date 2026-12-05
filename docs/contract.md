@@ -1,6 +1,6 @@
 # The contract between `world/` and `earshot/`
 
-Version 0.4 (draft, 2026-12-05). Both people agree to this before building. A change here is a
+Version 0.5 (draft, 2026-12-06). Both people agree to this before building. A change here is a
 commit of its own, announced to the other person the same day.
 
 Six interfaces: the Google Cloud names, the vocabulary, the alert, the documents, the metrics
@@ -29,15 +29,23 @@ person's own `.env`, never in git.
   the data store to it.
 - **B** only reads: queries the app, never writes to the store or the bucket.
 
-**Where joint runs happen:** both halves on one machine (`docker compose` for the world,
-Earshot beside it on the host). Two addresses follow from that:
+**Where the halves run:** each on its own Compute Engine VM in `asia-south1-a`, on the
+project's `default` network, talking over internal addresses only:
 
-- `<world>` is `localhost`: Earshot runs on the host and reaches the published ports.
-- `<earshot>` is `host.docker.internal`: Grafana runs in a container, where `localhost` is the
-  container itself. (Docker Desktop provides this name; on Linux add
-  `extra_hosts: ["host.docker.internal:host-gateway"]` to the Grafana service.)
+| | VM | Internal IP | Runs as |
+|---|---|---|---|
+| `<world>` | `tinkercart-world` | `10.160.0.2` | the world's own setup |
+| `<earshot>` | `earshot` | `10.160.0.3` (no public IP) | service account `earshot-server`, no key files |
 
-For working apart, B uses `fixtures/`; A points the webhook at a request catcher.
+- The world publishes Prometheus (`9090`) on `10.160.0.2` as well as `127.0.0.1`, never on
+  `0.0.0.0` (the world VM has a public IP). Earshot reads `http://10.160.0.2:9090`.
+- Grafana posts to `http://10.160.0.3:3001/hooks/grafana`.
+- No firewall rule is needed: the network's `default-allow-internal` covers both VMs.
+- `GOOGLE_APPLICATION_CREDENTIALS` is only for laptops; on the VMs the attached service account
+  is used.
+
+For working apart, B uses `fixtures/` (or a local Earshot with the VM stopped: only one Earshot
+may be online on the bot token); A points the webhook at a request catcher.
 
 ---
 
@@ -89,7 +97,9 @@ Grafana's webhook because its payload and signature are documented in full
   Signed string is `timestamp + ":" + raw body`; the timestamp is Unix seconds. Confirmed on
   real requests from Grafana 12.3.0 on 2026-12-05 (Q5). Earshot rejects a timestamp older than
   5 minutes. (Grafana 11.x accepts the HMAC settings but does not sign: the world pins 12.3.0.)
-- **Secret:** env var `GRAFANA_WEBHOOK_SECRET` on both sides. Never in git.
+- **Secret:** env var `GRAFANA_WEBHOOK_SECRET` on both sides. Never in git or chat. The one
+  value lives in Secret Manager as `earshot-grafana-webhook-secret` (project
+  `hackathon-510415`): Earshot reads it from there, and the world copies it from there.
 - **Resolved messages:** sent (do not tick "Disable resolved message").
 - **Grouping:** Grafana notification policy groups by `alertname` and `service`.
 
@@ -258,3 +268,6 @@ Fault names (fixed): `workers-stall`, `bad-deploy`, `db-pool-exhausted`, `paymen
   for the id list; fixtures marked as unverified.
 - 0.3 — the fake company is renamed TinkerCart (wiki links use `wiki.tinkercart.example`); "Kirana Cart" was too close to KiranaKart, a real company.
 - 0.4 — fixtures replaced with real Grafana 12.3.0 bodies; signed string confirmed as `timestamp:body` (Q5); `startsAt` on resolved messages is the resolve time; `values` carries refIds A, B, C.
+- 0.5 — the halves run on their own VMs: `<world>` is `10.160.0.2`, `<earshot>` is `10.160.0.3`
+  (was localhost and `host.docker.internal`); Prometheus is published on the world's internal
+  address; the webhook secret's one copy is in Secret Manager.
