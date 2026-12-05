@@ -13,12 +13,14 @@ Read [contract.md](contract.md) first. Everything you expose to Person B is defi
 
 ---
 
-## The cut for 5-6 December — build this, nothing else
+## Milestone 1 — the first end-to-end slice
 
-Prototype development closes on 6 December. The sections below this one describe the full
-world; this section is what gets built now. Anything not listed here waits.
+Before widening anything, build the thinnest world that runs all the way through: one fault,
+one page, six documents, one briefing. It proves the contract and the Gemini Enterprise
+unknowns while both are cheap to change. Then build the full world described in the
+sections below, in the "Order of work" at the end.
 
-**Build, in this order:**
+**Milestone 1, in this order:**
 
 1. **Gemini Enterprise with B, first.** Project, billing, edition (Q2), app, data store.
    Import one throwaway HTML document so B can settle Q1 and Q3 while you build.
@@ -55,14 +57,14 @@ world; this section is what gets built now. Anything not listed here waits.
      stamps, a wrong first guess, one terse record, one open action item (see A5).
 7. **Joint run** with B: start the fault, see the briefing, stop the fault, see it resolve.
 
-**If there is time left**, in this order: `payments-slow` (it makes the "which check first"
-point on video), then `novel-disk-full`.
+Write the six documents as Markdown with front matter and build them with the script from
+A5 from the start: it is small, and it keeps one source of truth as the corpus grows.
 
-**Not in the cut:** `bad-deploy`, `db-pool-exhausted`, `GET /deploys` and the deploy history,
-the other three alert rules, the rest of the corpus, the Markdown build script (write the six
-HTML files and `metadata.jsonl` by hand), A7.
+**After milestone 1**, in this order: `payments-slow` (it makes the "which check first"
+point), `novel-disk-full`, `bad-deploy` with `GET /deploys` and the deploy history,
+`db-pool-exhausted`, the remaining alert rules, the full corpus (A5), the `fault` CLI, A7.
 
-**Done for the cut means:** `docker compose up` brings the world up; `workers-stall` fires
+**Milestone 1 is done when:** `docker compose up` brings the world up; `workers-stall` fires
 `CheckoutTimeoutsHigh` and it clears after stop; the six documents answer a search in the
 Gemini Enterprise console.
 

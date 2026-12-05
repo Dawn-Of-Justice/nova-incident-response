@@ -16,4 +16,5 @@ answer here when known, with the date.
 | Q9 | Google speech **prices** and free tier | The pricing pages returned nothing to our fetch. | B | Open them in a browser. |
 | Q10 | Does `chirp_3` recognise hyphenated names like `checkout-api` from a phrase list? | Follow-ups name services. | B | Record five test questions. |
 | Q11 | Are both of us **eligible**, and were we **shortlisted**? | Working professionals in India, work email; only shortlisted teams submit. | team lead | Hack2skill dashboard and email. |
+| Q13 | What is the **new deadline** for the prototype? | The event page said development closes 6 Dec; we expect an extension and are planning the full build on that basis. The milestones need a date to be sized against. | team lead | Hack2skill dashboard and email; write the date here when announced. |
 | Q12 | How does a spoken question start: a "listen" button, a wake word, or a Gemini Live session? | Earshot is written from scratch (decided 2026-12-05; the earlier code is not reused), so this is open again. | B | Choose in B0; start with the button unless Live is chosen outright. |

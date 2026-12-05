@@ -15,12 +15,14 @@ world exists.
 
 ---
 
-## The cut for 5-6 December — build this, nothing else
+## Milestone 1 — the first end-to-end slice
 
-Prototype development closes on 6 December. The sections below this one describe the full
-product; this section is what gets built now. Anything not listed here waits.
+Before widening anything, build the thinnest Earshot that runs all the way through: one
+alert in, one cited briefing out, one typed and one spoken follow-up. It proves the contract
+and the Gemini Enterprise unknowns while both are cheap to change. Then build the full
+product described in the sections below, in the "Order of work" at the end.
 
-**Build, in this order:**
+**Milestone 1, in this order:**
 
 1. **Settle Q1, Q2 and Q3 with A before any other code.** One `streamAssist` call from a
    script against one throwaway document: does the server's identity work, and do citations
@@ -30,8 +32,8 @@ product; this section is what gets built now. Anything not listed here waits.
 2. **Webhook.** `POST /hooks/grafana`: raw body, HMAC and timestamp check, `2xx` at once.
    Skip `ticket` payloads. One incident per `groupKey`; a repeat updates it. Listen on all
    interfaces (`0.0.0.0`), and confirm with one `curl` from inside the Grafana container
-   that `host.docker.internal:3001` reaches it. SQLite or a file,
-   whichever is quicker. The fixtures carry no signature, so the test signs
+   that `host.docker.internal:3001` reaches it. Use the
+   SQLite incident store from B1 from the start. The fixtures carry no signature, so the test signs
    `fixtures/alert-firing.json` itself with a test secret, then checks that a changed body
    and an old timestamp are rejected.
 3. **Evidence.** Four Prometheus queries around `startsAt`: checkout p95, `queue_depth`,
@@ -44,16 +46,17 @@ product; this section is what gets built now. Anything not listed here waits.
    they stop talking → Speech-to-Text → the same agent call as `/ask` → Text-to-Speech →
    played in the voice channel and posted as text. The video needs this: voice is the
    hackathon's focus.
-7. **Joint run** with A, then record the video from it.
+7. **Joint run** with A.
 
-**Allowlist in the cut:** a list of Discord user ids in env. Only they may use `/ask` and
+**Allowlist in milestone 1:** a list of Discord user ids in env. Only they may use `/ask` and
 `/listen`, and the bot subscribes to audio only from them.
 
-**Not in the cut:** the dashboard (B6), measurement (B7), all of B8, the wake word, Gemini
-Live, path 2, channel pairing, the retrying job queue, interruption of playback, and
-`GET /deploys` (A is not building it yet).
+**After milestone 1**, in this order: the retrying job queue, the no-match path
+(`novel-disk-full`), interruption of playback, role-based allowlist and channel pairing (B5),
+measurement (B7), the dashboard (B6), B8 in its own order starting with the change
+investigator once A serves `GET /deploys`, then the wake word and path 2.
 
-**Done for the cut means:** replaying the firing fixture twice gives one message; a bad
+**Milestone 1 is done when:** replaying the firing fixture twice gives one message; a bad
 signature is rejected; a real `workers-stall` produces a briefing that cites the past
 incident and the current runbook and does not recommend the superseded step; one spoken
 question gets a spoken, sourced answer.
