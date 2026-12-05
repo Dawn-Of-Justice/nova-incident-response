@@ -217,8 +217,8 @@ Answers to "Needed from Salo", in order:
    (otherwise it does not search the corpus), and the default model sometimes thinks for over
    a minute, so Earshot pins `gemini-2.5-flash` (about 20–30 s).
 2. **Webhook secret: read it yourself from Secret Manager**, so it never passes through a chat.
-   It is the one Earshot already uses. The editor role cannot read secret values, so Salo
-   grants you `roles/secretmanager.secretAccessor` on this one secret only; then:
+   It is the one Earshot already uses. The editor role cannot read secret values, so you now
+   have `roles/secretmanager.secretAccessor` on this one secret only (granted 2026-12-06):
 
    ```
    gcloud secrets versions access latest --secret earshot-grafana-webhook-secret --project hackathon-510415
