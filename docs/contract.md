@@ -1,6 +1,6 @@
 # The contract between `world/` and `earshot/`
 
-Version 0.1 (draft, 2026-12-05). Both people agree to this before building. A change here is a
+Version 0.2 (draft, 2026-12-05). Both people agree to this before building. A change here is a
 commit of its own, announced to the other person the same day.
 
 Six interfaces: the Google Cloud names, the vocabulary, the alert, the documents, the metrics
@@ -30,8 +30,14 @@ person's own `.env`, never in git.
 - **B** only reads: queries the app, never writes to the store or the bucket.
 
 **Where joint runs happen:** both halves on one machine (`docker compose` for the world,
-Earshot beside it), so `<world>` and `<earshot>` below are `localhost`. For working apart,
-B uses `fixtures/`; A points the webhook at a request catcher.
+Earshot beside it on the host). Two addresses follow from that:
+
+- `<world>` is `localhost`: Earshot runs on the host and reaches the published ports.
+- `<earshot>` is `host.docker.internal`: Grafana runs in a container, where `localhost` is the
+  container itself. (Docker Desktop provides this name; on Linux add
+  `extra_hosts: ["host.docker.internal:host-gateway"]` to the Grafana service.)
+
+For working apart, B uses `fixtures/`; A points the webhook at a request catcher.
 
 ---
 
@@ -48,6 +54,17 @@ Services of the fake company ("Kirana Cart", a small online shop):
 | `payments-gateway` | the outside payment provider (simulated) |
 
 Severities: `page` (wakes someone) and `ticket` (does not). Earshot briefs only `page`.
+
+**Only the customer-facing alert is `page`.** One fault trips several rules (workers stop, the
+queue grows, checkout slows), and each rule is its own notification group. If all of them
+paged, one fault would produce several briefings, and the first would name the cause. So the
+`checkout-api` rules are `page`; every rule on `order-queue`, `order-workers`, `orders-db` and
+`payments-gateway` is `ticket`. Earshot answers a `ticket` webhook with `2xx` and posts
+nothing; it learns what those rules know from the metrics (section 4).
+
+The two `checkout-api` rules must not both fire for one fault: the error-rate rule counts
+5xx **except `504`**. A checkout that timed out pages through latency; a checkout that failed
+outright pages through error rate.
 
 Document ids: lowercase letters, digits and hyphens, 1-63 characters, starting with a letter.
 This is our convention; Gemini Enterprise documents that rule for structured-data ids, and
@@ -102,6 +119,13 @@ Every alert rule A writes **must** set:
 Sample payloads live in [`fixtures/`](../fixtures): `alert-firing.json`, `alert-resolved.json`.
 B builds against these until the world exists. A must make the real alerts match them.
 
+The fixtures were written from the documentation, not captured. Until one real request has
+been compared with them, Earshot must:
+
+- treat `groupKey` as an opaque string (the real one may be longer than the sample);
+- ignore labels and annotations it does not know (Grafana may add its own, such as a folder label);
+- accept `startsAt` with any RFC 3339 offset, `Z` included.
+
 ---
 
 ## 3. The documents (world → Gemini Enterprise → Earshot)
@@ -146,8 +170,17 @@ The fields `doc_type`, `service`, `status` and `runbook_id` must be marked **ind
 data store schema so Earshot can filter on them (for example
 `structData.doc_type: ANY("runbook") AND structData.status: ANY("current")`).
 
-**Inside each document** the first lines repeat id, title, service, date and (for runbooks)
-version and status in plain text, so the model can read them even if metadata is not surfaced.
+**Past incidents are not filtered by `service`.** The alert names the service where the
+symptom shows (`checkout-api`); the record names the service where the cause was
+(`order-workers`). Earshot filters incidents by `doc_type` only and lets the search match on
+symptoms. Runbooks are found by `runbook_id`, which the alert carries.
+
+**Inside each document** the first lines repeat id, title, service, date, (for runbooks)
+version and status, and (for incidents) symptoms in plain text, so the model can read them
+even if metadata is not surfaced.
+
+**The id list:** Earshot checks its citations against `gs://<bucket>/corpus/metadata.jsonl`
+(read-only), which is always the file A last imported.
 
 Sample: [`fixtures/metadata.sample.jsonl`](../fixtures/metadata.sample.jsonl).
 
@@ -175,6 +208,16 @@ Metric names A guarantees (labels: `service`):
 | `payments_request_duration_seconds` | histogram | latency of calls to the payment provider |
 
 Earshot asks for the 30 minutes before `startsAt` and up to now.
+
+**Checkout waits for its order.** `POST /orders` does not return until a worker has processed
+the job, or 10 seconds have passed (then `504`). Without this, stalled workers would only
+grow the queue and checkout would stay fast, so no customer-facing alert would fire. A
+guarantees that trouble in the queue, the workers or payments shows up in
+`http_request_duration_seconds` on `checkout-api`.
+
+**A timed-out order leaves the queue.** When checkout gives up, its job is dropped (or
+workers skip it). Otherwise new orders would wait behind a backlog nobody is waiting for,
+and the alert would keep firing long after the fault stopped.
 
 ---
 
@@ -206,3 +249,7 @@ Fault names (fixed): `workers-stall`, `bad-deploy`, `db-pool-exhausted`, `paymen
 ## 7. Change log
 
 - 0.1 — first draft.
+- 0.2 — webhook address from inside Docker; only `checkout-api` rules page; checkout waits for
+  its order and a timed-out order leaves the queue; error-rate rule excludes `504`; incidents
+  not filtered by service; symptoms repeated in incident text; Earshot reads `metadata.jsonl`
+  for the id list; fixtures marked as unverified.
