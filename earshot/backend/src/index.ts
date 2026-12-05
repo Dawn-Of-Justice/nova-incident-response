@@ -81,12 +81,17 @@ if (bot) {
   log("discord not configured: briefings will be printed, not posted");
 }
 
+// Jobs that were queued or running when the last process stopped carry on from here.
+pipeline.jobs.recover();
+pipeline.jobs.start();
+
 const server = createEarshotServer({ config, store, log, onIntake: (result) => pipeline.onIntake(result) });
 
 // All interfaces, so Grafana in Docker can reach us via host.docker.internal (contract section 0).
 server.listen(config.port, "0.0.0.0", () => log("earshot listening", { port: config.port }));
 
 function shutdown(): void {
+  pipeline.jobs.stop();
   server.close(() => {
     void bot?.stop();
     store.close();

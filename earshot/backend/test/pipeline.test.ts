@@ -325,6 +325,7 @@ async function setupWithAgent(agent: BriefingAgent) {
     log: () => {},
     now: () => new Date(clock.t),
     agent,
+    jobs: { backoffMs: () => 0 }, // retries run at once; the timing itself is tested in jobs.test.ts
   });
   const receive = (name: string) => applyPayload(store, parseGrafanaPayload(fixtureJson(name)), new Date(clock.t));
   return { store, delivery, pipeline, receive };
