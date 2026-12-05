@@ -1,0 +1,6 @@
+# These run on Linux (the VM, Cloud Build, bash): keep LF line endings on every checkout,
+# including Windows with core.autocrlf.
+*.sh            text eol=lf
+*.yaml          text eol=lf
+Dockerfile      text eol=lf
+deploy/*.env    text eol=lf
