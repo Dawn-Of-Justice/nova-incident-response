@@ -153,11 +153,11 @@ instead of taking the resolve time.
 
 | # | Item | Status |
 |---|---|---|
-| 1 | Connect `tinkercart-corpus` to the Earshot app | **Open.** Will do in the console and tell you. |
-| 2 | `roles/storage.objectViewer` on the corpus bucket for `earshot-server` | **Open**, waiting for A's OK. Read only, as you wrote. |
+| 1 | Connect `tinkercart-corpus` to the Earshot app | **Done** 2026-12-05 (console: Apps → Earshot → Connected data stores). Search results include it about 10 minutes after connecting. Note: the API (`engines.patch` of `dataStoreIds`) refuses on this app type; use the console. |
+| 2 | `roles/storage.objectViewer` on the corpus bucket for `earshot-server` | **Done** 2026-12-05: `roles/storage.objectViewer` on `gs://hackathon-510415-tinkercart-corpus` for `earshot-server`, read only. `npm run probe` should pass now. |
 | 3 | Webhook to `10.160.0.3`, Prometheus on `10.160.0.2:9090` | **Open.** Confirmed the world VM's internal IP is `10.160.0.2`. This also changes contract section 0 (Earshot on its own VM, not on the same machine): one shared commit when we do it. |
 | 4 | One shared `GRAFANA_WEBHOOK_SECRET` | **Open.** The world VM has its own random one today; agree one value privately. |
-| 5 | `#alerts` Discord contact point | **Built:** contact point `discord-alerts`, every non-`page` alert routed there, `page` still Earshot only. **Blocked on the webhook:** A's Discord account (Miss_0705) cannot edit `#alerts` (no Manage Webhooks). Please create the "Grafana" webhook and pass the URL privately, or grant that permission. Note: the channel topic says "page and ticket"; the routing sends tickets only, per contract section 1. Say if you want pages copied there too. |
+| 5 | `#alerts` Discord contact point | **Built:** contact point `discord-alerts`, every non-`page` alert routed there, `page` still Earshot only. **Webhook created** 2026-12-05: "Grafana" in `#alerts` (thanks for the permission). Last step on A's side: put its URL in the world VM's `.env` and reload Grafana, then one test fault. Note: the channel topic says "page and ticket"; the routing sends tickets only, per contract section 1. Say if you want pages copied there too. |
 | 6 | `GET /deploys` in step with `#deploys` | **Agreed.** The deploy history will start from your three seeded releases (order-workers v18, payments-gateway client v7, checkout-api v41). |
 | 7 | Corpus in step with `#announcements` | **Done.** `rb-checkout-timeouts-v3` is current since 2026-10-20 and says check queue depth and payments latency before restarting; v2 is superseded; `inc-2026-019` tells the payments slowdown story. Payments p95 around 2 s for 20 minutes with no page is consistent: `PaymentsLatencyHigh` fires above 3 s for 3 min and is a ticket. |
 | 8 | Join the Discord server | A has joined (Miss_0705). On-call Engineer role and nickname still to do. |
