@@ -8,6 +8,8 @@ export interface DiscordConfig {
   guildId: string;
   incidentChannelId: string;
   voiceChannelId: string;
+  /** Where voice exchanges are posted. Default: the voice channel's own text chat, so #incidents stays briefings only. */
+  voiceLogChannelId: string;
   /** Members with this role are on call: Earshot listens to them and answers them (brief B5). */
   oncallRoleId: string | null;
   /** Extra people allowed by user id, on top of the role. */
@@ -70,6 +72,7 @@ function discord(env: NodeJS.ProcessEnv): DiscordConfig | null {
     guildId: env.DISCORD_GUILD_ID!,
     incidentChannelId: env.DISCORD_INCIDENT_CHANNEL_ID!,
     voiceChannelId: env.DISCORD_VOICE_CHANNEL_ID!,
+    voiceLogChannelId: env.DISCORD_VOICE_LOG_CHANNEL_ID?.trim() || env.DISCORD_VOICE_CHANNEL_ID!,
     oncallRoleId,
     allowedUserIds,
   };

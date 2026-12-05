@@ -35,10 +35,10 @@ export interface VoiceProviders {
 
 function formatTurn(turn: Turn): string {
   const lines = [
-    turn.heard ? `**Voice** · heard: “${turn.heard}”` : "**Voice**",
+    turn.heard ? `**Heard:** “${turn.heard}”` : "**Heard:** (no transcript)",
     `**Earshot:** ${turn.said}${turn.interrupted ? " _(interrupted)_" : ""}`,
   ];
-  if (turn.sources.length) lines.push(`Sources: ${turn.sources.join(" ")} (details in the briefing above)`);
+  if (turn.sources.length) lines.push(`Sources: ${turn.sources.join(" ")} (see the briefing in #incidents)`);
   return lines.join("\n").slice(0, 2000);
 }
 
@@ -61,6 +61,8 @@ export class DiscordBot implements Delivery {
   /** Set after construction: the pipeline needs the bot as its delivery, and the bot needs the pipeline. */
   handlers: Handlers | null = null;
   private channel: SendableChannels | null = null;
+  /** Voice exchanges go here, not into #incidents (by default the voice channel's own chat). */
+  private voiceLog: SendableChannels | null = null;
   private readonly config: DiscordConfig;
   private readonly log: Log;
   private readonly voice: VoiceProviders | null;
@@ -111,6 +113,9 @@ export class DiscordBot implements Delivery {
     const channel = await this.client.channels.fetch(this.config.incidentChannelId);
     if (!channel?.isSendable()) throw new Error(`Cannot post in channel ${this.config.incidentChannelId}`);
     this.channel = channel;
+    const voiceLog = await this.client.channels.fetch(this.config.voiceLogChannelId).catch(() => null);
+    if (voiceLog?.isSendable()) this.voiceLog = voiceLog;
+    else this.log("discord: cannot post in the voice log channel; using the incident channel", { channel: this.config.voiceLogChannelId });
     this.log("discord ready", { bot: this.client.user?.tag, channel: this.config.incidentChannelId, voice: this.voice?.mode ?? "off" });
 
     // Load every member once, so role checks are instant; role changes then arrive as events.
@@ -152,8 +157,8 @@ export class DiscordBot implements Delivery {
           this.log,
         ),
       greeting: () => tts.speak("Earshot here. Say Earshot when you want me."),
-      announce: async (text) => void (await this.post({ content: text, embeds: [], allowedMentions: NO_PINGS })),
-      postTurn: async (turn) => void (await this.post({ content: formatTurn(turn), embeds: [], allowedMentions: NO_PINGS })),
+      announce: async (text) => void (await this.postVoiceLog(text)),
+      postTurn: async (turn) => void (await this.postVoiceLog(formatTurn(turn))),
       log: this.log,
     });
     return this.room;
@@ -168,6 +173,12 @@ export class DiscordBot implements Delivery {
     if (!this.room) return;
     this.room.removeSpeaker(userId);
     if (this.room.speakerCount === 0) this.room.leave();
+  }
+
+  private async postVoiceLog(content: string): Promise<void> {
+    const target = this.voiceLog ?? this.channel;
+    if (!target) throw new Error("Discord bot not started");
+    await target.send({ content, allowedMentions: NO_PINGS });
   }
 
   async post(message: MessageJson): Promise<string> {

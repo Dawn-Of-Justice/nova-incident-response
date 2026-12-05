@@ -29,6 +29,13 @@ test("config: the role alone is enough; the id list is optional", () => {
   assert.deepEqual(cfg.discord!.allowedUserIds, []);
 });
 
+test("config: voice exchanges go to the voice channel's own chat unless a log channel is set", () => {
+  const plain = loadConfig({ ...base, DISCORD_ONCALL_ROLE_ID: "r" } as NodeJS.ProcessEnv).discord!;
+  assert.equal(plain.voiceLogChannelId, "v");
+  const separate = loadConfig({ ...base, DISCORD_ONCALL_ROLE_ID: "r", DISCORD_VOICE_LOG_CHANNEL_ID: "log" } as NodeJS.ProcessEnv).discord!;
+  assert.equal(separate.voiceLogChannelId, "log");
+});
+
 test("config: Discord without anyone on call is refused, not silently deaf", () => {
   assert.throws(() => loadConfig(base as NodeJS.ProcessEnv), /DISCORD_ONCALL_ROLE_ID/);
 });
