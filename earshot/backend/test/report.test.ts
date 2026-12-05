@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Briefing } from "../src/agent/briefing.ts";
+import { buildTimeline, createPostmortem, type PostmortemDraft } from "../src/agent/postmortem.ts";
 import type { Incident, StoredTurn } from "../src/intake/store.ts";
-import { buildReport, buildTranscript, duration } from "../src/report.ts";
+import { buildPostmortem, buildTranscript, duration } from "../src/report.ts";
 
 const incident: Incident = {
   id: 7,
@@ -35,34 +36,48 @@ const turn = (at: string, over: Partial<StoredTurn> = {}): StoredTurn => ({
   ...over,
 });
 
+async function draftFor(turns: StoredTurn[], b: Briefing | null = briefing): Promise<PostmortemDraft> {
+  return createPostmortem().build({ incident, briefing: b, turns });
+}
+
 test("durations read naturally", () => {
   assert.equal(duration("2026-12-05T00:00:00Z", "2026-12-05T00:00:45Z"), "45 s");
   assert.equal(duration("2026-12-05T00:00:00Z", "2026-12-05T00:28:30Z"), "29 min");
   assert.equal(duration("2026-12-05T00:00:00Z", "2026-12-05T01:05:00Z"), "1 h 5 min");
 });
 
-test("the report tells the incident's story: timeline, signals, conversation, what stayed open", () => {
-  const turns = [turn("2026-12-05T17:25:00.000Z"), turn("2026-12-05T17:26:00.000Z", { kind: "typed", heard: "rollback?", said: "" })];
-  const embed = buildReport(incident, briefing, turns).embeds[0]!;
-  assert.equal(embed.title, "Incident report · #7 CheckoutTimeoutsHigh on checkout-api");
-  assert.match(embed.description, /Fired <t:\d+:t>, resolved <t:\d+:t>: \*\*29 min\*\*\./);
-
-  const field = (name: string) => embed.fields.find((f) => f.name === name)!.value;
-  const timeline = field("Timeline");
-  assert.match(timeline, /Alert fired: CheckoutTimeoutsHigh on checkout-api/);
-  assert.match(timeline, /Briefing posted, 1 s after the alert reached Earshot/);
-  assert.match(timeline, /First responder arrived, 2 min after the alert/);
-  assert.match(timeline, /First question to Earshot \(spoken\)/);
-  assert.match(timeline, /Resolved, 29 min after it fired/);
+test("the postmortem is titled a draft and tells the incident's story, with every timeline line cited", async () => {
+  const turns = [turn("2026-12-05T17:25:00.000Z"), turn("2026-12-05T17:26:00.000Z", { kind: "typed", heard: "rollback?", said: "", sources: [] })];
+  const messages = buildPostmortem(incident, await draftFor(turns), turns);
+  const [summary, timeline] = messages[0]!.embeds;
+  assert.equal(summary!.title, "DRAFT postmortem · #7 CheckoutTimeoutsHigh on checkout-api");
+  assert.match(summary!.description, /Draft\./);
+  assert.match(summary!.description, /Fired <t:\d+:t>, resolved <t:\d+:t>: \*\*29 min\*\*\./);
+  const field = (name: string) => summary!.fields.find((f) => f.name === name)!.value;
   assert.match(field("What the signals showed"), /Payments steady/);
-  assert.equal(field("Conversation"), "1 spoken exchange and 1 typed question. The full transcript follows.");
+  assert.match(field("What the records said"), /not consulted/);
+  assert.equal(field("Conversation"), "• 1 spoken exchange and 1 typed question. The full transcript follows.");
   assert.match(field("Still open when it was briefed"), /cause is not established/);
+
+  const lines = timeline!.description.split("\n");
+  assert.equal(lines.length, 6, "alert, briefing, responder, two questions, resolve");
+  assert.match(lines[0]!, /^\*\*1\.\*\* <t:\d+:t> Alert fired: CheckoutTimeoutsHigh on checkout-api · \[Alert\]$/);
+  assert.match(lines[2]!, /First responder arrived, 2 min after the alert · Earshot log$/);
+  assert.match(lines[3]!, /Asked aloud: “Earshot, is it the workers\?”.*· voice transcript 17:25 UTC \[Signal 1\]$/);
+  assert.match(lines[4]!, /Asked in the channel: “rollback\?” · typed question 17:26 UTC$/);
 });
 
-test("a quiet incident says nobody asked, and has no transcript", () => {
-  const embed = buildReport(incident, briefing, []).embeds[0]!;
-  assert.equal(embed.fields.find((f) => f.name === "Conversation")!.value, "Nobody asked Earshot anything during this incident.");
+test("a quiet incident says nobody asked, and has no transcript", async () => {
+  const messages = buildPostmortem(incident, await draftFor([]), []);
+  const summary = messages[0]!.embeds[0]!;
+  assert.match(summary.fields.find((f) => f.name === "Conversation")!.value, /Nobody asked Earshot anything/);
   assert.deepEqual(buildTranscript([]), []);
+});
+
+test("an unresolved or briefing-less incident still gets a sourced timeline", () => {
+  const open: Incident = { ...incident, resolvedAt: null, briefingPostedAt: null, firstResponderSeenAt: null };
+  const timeline = buildTimeline(open, null, []);
+  assert.deepEqual(timeline.map((e) => e.source), ["[Alert]"]);
 });
 
 test("the transcript keeps order, marks interruptions and typed questions, and fits Discord's limit", () => {
