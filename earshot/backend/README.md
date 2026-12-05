@@ -71,6 +71,15 @@ If `/listen` fails, the log says where: "no speech heard" (muted, or no audio re
 Earshot), "could not decode the incoming audio", or an empty transcript ("couldn't make
 that out").
 
+## Dashboard
+
+A second listener, `127.0.0.1:8080` (`DASHBOARD_PORT`), never on the webhook port. Locally, with
+`npm start` running, open <http://localhost:8080>; on the VM use the SSH tunnel in
+`deploy/README.md`. The frontend is `../frontend` (React + Vite): `npm ci && npm run build`
+there, then copy `dist/` to `public/` here (or set `DASHBOARD_STATIC_DIR`); without it the API
+still works. The Docker image builds it. For frontend work, `npm run dev` in `../frontend`
+proxies the API to the backend.
+
 ## Check
 
 ```
@@ -114,6 +123,10 @@ src/
   voice/live.ts        Gemini Live session: tool, barge-in, transcripts, resumption
   voice/pcm.ts         mixer for allowlisted speakers; 24 kHz -> 48 kHz stereo for Discord
   voice/room.ts        always-on voice channel: auto-join, listen, play, leave
+  metrics/metrics.ts   per-incident timings and the overall numbers (brief B7), pure
+  api/dashboard.ts     dashboard listener: incidents, metrics, config, replay (brief B6)
+  api/replay.ts        the signed [TEST] alert the replay button sends through the webhook
+  api/static.ts        serves the built frontend; api/settings.ts: DASHBOARD_* settings
 scripts/
   send-fixture.ts      sign a fixture like Grafana and post it
   probe-stream-assist.ts

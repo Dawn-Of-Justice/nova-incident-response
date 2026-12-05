@@ -1,0 +1,2 @@
+# The built dashboard frontend (copied from ../frontend/dist; the Docker image builds it)
+public/

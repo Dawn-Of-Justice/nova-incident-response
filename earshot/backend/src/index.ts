@@ -6,6 +6,7 @@ import { resolveSecrets } from "./secrets.ts";
 import { DiscordBot, type VoiceProviders } from "./discord/bot.ts";
 import { createPrometheusClient } from "./evidence/prometheus.ts";
 import { createEarshotServer } from "./http/server.ts";
+import { startDashboard } from "./api/dashboard.ts";
 import { IncidentStore } from "./intake/store.ts";
 import { createPipeline, logDelivery } from "./pipeline.ts";
 import { createAgent } from "./agent/agent.ts";
@@ -102,8 +103,14 @@ const server = createEarshotServer({ config, store, log, onIntake: (result) => p
 // All interfaces, so Grafana in Docker can reach us via host.docker.internal (contract section 0).
 server.listen(config.port, "0.0.0.0", () => log("earshot listening", { port: config.port }));
 
+// The dashboard (briefs B6, B7) is a second listener on the loopback address only: the webhook
+// listener above is reachable from the world VM and must never serve it. See src/api/settings.ts.
+const dashboard = startDashboard({ config, store, log, info: { agentOn: Boolean(agent), voiceMode: voice ? voiceMode : "off" } }, process.env);
+
 function shutdown(): void {
   pipeline.jobs.stop();
+  dashboard?.closeAllConnections();
+  dashboard?.close();
   server.close(() => {
     void bot?.stop();
     store.close();

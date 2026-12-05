@@ -1,0 +1,76 @@
+:root {
+  --ink: #1e1b4b;
+  --coral: #ff6b4a;
+  --soft: #a5b4fc;
+  --bg: #f6f6fb;
+  --card: #fff;
+  --line: #e2e2ee;
+  --muted: #6b6a85;
+  --ok: #1f7a4d;
+  --warn: #b45309;
+  --err: #b42318;
+  font: 15px/1.5 "Segoe UI", Inter, Roboto, Arial, sans-serif;
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); }
+a { color: #3730a3; }
+code, pre { font-family: ui-monospace, "Cascadia Code", Menlo, monospace; font-size: 0.9em; }
+pre { background: #f0f0f8; padding: 0.75rem; border-radius: 8px; overflow: auto; }
+
+.top { display: flex; justify-content: space-between; align-items: center; padding: 0.9rem 1.5rem; background: var(--ink); color: #fff; }
+.top h1 { display: inline; margin: 0; font-size: 1.4rem; letter-spacing: -0.02em; }
+.top .sub { color: var(--coral); margin-left: 0.6rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.75rem; }
+.pill { border: 1px solid var(--soft); color: var(--soft); border-radius: 999px; padding: 0.15rem 0.7rem; font-size: 0.8rem; }
+
+main { max-width: 1100px; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.25rem; margin-top: 1rem; }
+h2 { margin: 0 0 0.6rem; font-size: 1.1rem; }
+h3 { margin: 1.1rem 0 0.4rem; font-size: 0.95rem; }
+h4 { margin: 0.8rem 0 0.2rem; font-size: 0.85rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+@media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
+
+.row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+.between { justify-content: space-between; }
+.muted { color: var(--muted); }
+.note { color: var(--muted); font-size: 0.82rem; }
+.note.ok, .ok { color: var(--ok); }
+.note.warn, .warn { color: var(--warn); }
+.error { color: var(--err); }
+.check { font-size: 0.85rem; color: var(--muted); }
+
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem; }
+@media (max-width: 860px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+.stat, .compare > div { border: 1px solid var(--line); border-radius: 10px; padding: 0.7rem 0.9rem; }
+.label { font-size: 0.78rem; color: var(--muted); }
+.value { font-size: 1.45rem; font-weight: 650; letter-spacing: -0.01em; }
+.value.muted { color: var(--muted); font-weight: 500; font-size: 1.15rem; }
+.verified { margin-top: 1rem; }
+.compare { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; }
+@media (max-width: 860px) { .compare { grid-template-columns: 1fr; } }
+.notes { color: var(--muted); font-size: 0.82rem; padding-left: 1.1rem; margin-bottom: 0; }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+tr.test-row { background: #fff8f5; }
+
+.badge { display: inline-block; border-radius: 6px; padding: 0.05rem 0.5rem; font-size: 0.75rem; font-weight: 600; margin-right: 0.3rem; }
+.badge.firing { background: #fde8e4; color: var(--err); }
+.badge.resolved { background: #e3f4ea; color: var(--ok); }
+.badge.test { background: var(--coral); color: #fff; }
+
+.banner { background: #fff3ef; border: 1px solid #ffd2c7; border-radius: 8px; padding: 0.6rem 0.8rem; font-size: 0.9rem; }
+button { font: inherit; background: var(--ink); color: #fff; border: 0; border-radius: 8px; padding: 0.5rem 1rem; cursor: pointer; }
+button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--ink); }
+button:disabled { opacity: 0.5; cursor: default; }
+
+dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; }
+dt { color: var(--muted); font-size: 0.85rem; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.briefing ul { margin: 0.2rem 0; padding-left: 1.2rem; }
+.turns { padding-left: 1.2rem; }
+.turns li { margin-bottom: 0.7rem; }
+details { margin-bottom: 0.4rem; }
