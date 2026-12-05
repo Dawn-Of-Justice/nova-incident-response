@@ -1,39 +1,57 @@
 {
   "receiver": "earshot",
   "status": "resolved",
-  "orgId": 1,
   "alerts": [
     {
       "status": "resolved",
       "labels": {
         "alertname": "CheckoutTimeoutsHigh",
+        "grafana_folder": "TinkerCart",
         "service": "checkout-api",
         "severity": "page"
       },
       "annotations": {
-        "summary": "Checkout p95 latency above 2s for 3m",
-        "description": "95th percentile of http_request_duration_seconds on checkout-api is above 2 seconds.",
-        "runbook_id": "rb-checkout-timeouts"
+        "description": "95th percentile of http_request_duration_seconds on checkout-api POST /orders is above 2 seconds. Customers are waiting on payment confirmation; at 10 seconds checkout gives up with a 504.",
+        "runbook_id": "rb-checkout-timeouts",
+        "summary": "Checkout p95 latency above 2s for 3m"
       },
-      "startsAt": "2026-12-05T02:14:00+05:30",
-      "endsAt": "2026-12-05T02:41:00+05:30",
-      "values": { "B": 0.4, "C": 0 },
-      "generatorURL": "http://localhost:3000/alerting/grafana/checkout-timeouts/view",
-      "fingerprint": "c6eadffa33fcdf37",
-      "silenceURL": "",
-      "dashboardURL": "http://localhost:3000/d/shop-overview",
-      "panelURL": "http://localhost:3000/d/shop-overview?viewPanel=2"
+      "startsAt": "2026-12-05T17:24:10Z",
+      "endsAt": "2026-12-05T17:24:10Z",
+      "generatorURL": "http://localhost:3000/alerting/grafana/checkout-timeouts/view?orgId=1",
+      "fingerprint": "40a774ab725c9865",
+      "silenceURL": "http://localhost:3000/alerting/silence/new?alertmanager=grafana&matcher=__alert_rule_uid__%3Dcheckout-timeouts&matcher=service%3Dcheckout-api&matcher=severity%3Dpage&orgId=1",
+      "dashboardURL": "http://localhost:3000/d/shop-overview?from=1796487850000&orgId=1&to=1796491450000",
+      "panelURL": "http://localhost:3000/d/shop-overview?from=1796487850000&orgId=1&to=1796491450000&viewPanel=2",
+      "values": {
+        "A": 0.3725,
+        "B": 0.3725,
+        "C": 0
+      },
+      "valueString": "[ var='A' labels={} value=0.3725 ], [ var='B' labels={} value=0.3725 ], [ var='C' labels={} value=0 ]",
+      "orgId": 1
     }
   ],
-  "groupLabels": { "alertname": "CheckoutTimeoutsHigh", "service": "checkout-api" },
-  "commonLabels": { "alertname": "CheckoutTimeoutsHigh", "service": "checkout-api", "severity": "page" },
+  "groupLabels": {
+    "alertname": "CheckoutTimeoutsHigh",
+    "service": "checkout-api"
+  },
+  "commonLabels": {
+    "alertname": "CheckoutTimeoutsHigh",
+    "grafana_folder": "TinkerCart",
+    "service": "checkout-api",
+    "severity": "page"
+  },
   "commonAnnotations": {
-    "summary": "Checkout p95 latency above 2s for 3m",
-    "runbook_id": "rb-checkout-timeouts"
+    "description": "95th percentile of http_request_duration_seconds on checkout-api POST /orders is above 2 seconds. Customers are waiting on payment confirmation; at 10 seconds checkout gives up with a 504.",
+    "runbook_id": "rb-checkout-timeouts",
+    "summary": "Checkout p95 latency above 2s for 3m"
   },
   "externalURL": "http://localhost:3000/",
   "version": "1",
-  "groupKey": "{}:{alertname=\"CheckoutTimeoutsHigh\", service=\"checkout-api\"}",
+  "groupKey": "{}/{severity=\"page\"}:{alertname=\"CheckoutTimeoutsHigh\", service=\"checkout-api\"}",
   "truncatedAlerts": 0,
-  "state": "ok"
+  "orgId": 1,
+  "title": "[RESOLVED] CheckoutTimeoutsHigh checkout-api (TinkerCart page)",
+  "state": "ok",
+  "message": "**Resolved**\n\nValue: A=0.3725, B=0.3725, C=0\nLabels:\n - alertname = CheckoutTimeoutsHigh\n - grafana_folder = TinkerCart\n - service = checkout-api\n - severity = page\nAnnotations:\n - description = 95th percentile of http_request_duration_seconds on checkout-api POST /orders is above 2 seconds. Customers are waiting on payment confirmation; at 10 seconds checkout gives up with a 504.\n - runbook_id = rb-checkout-timeouts\n - summary = Checkout p95 latency above 2s for 3m\nSource: http://localhost:3000/alerting/grafana/checkout-timeouts/view?orgId=1\nSilence: http://localhost:3000/alerting/silence/new?alertmanager=grafana&matcher=__alert_rule_uid__%3Dcheckout-timeouts&matcher=service%3Dcheckout-api&matcher=severity%3Dpage&orgId=1\nDashboard: http://localhost:3000/d/shop-overview?from=1796487850000&orgId=1&to=1796491450000\nPanel: http://localhost:3000/d/shop-overview?from=1796487850000&orgId=1&to=1796491450000&viewPanel=2\n"
 }

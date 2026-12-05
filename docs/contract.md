@@ -1,6 +1,6 @@
 # The contract between `world/` and `earshot/`
 
-Version 0.3 (draft, 2026-12-05). Both people agree to this before building. A change here is a
+Version 0.4 (draft, 2026-12-05). Both people agree to this before building. A change here is a
 commit of its own, announced to the other person the same day.
 
 Six interfaces: the Google Cloud names, the vocabulary, the alert, the documents, the metrics
@@ -86,8 +86,9 @@ Grafana's webhook because its payload and signature are documented in full
 - **Endpoint:** `POST http://<earshot>:3001/hooks/grafana`
 - **Signature:** HMAC-SHA256, hex, in header `X-Grafana-Alerting-Signature`.
   Timestamp header `X-Grafana-Alerting-Timestamp` (we set this name in the contact point).
-  Signed string is `timestamp + ":" + raw body`. Earshot rejects a timestamp older than 5 minutes.
-  The exact signed string must be confirmed against one real request (open question Q5).
+  Signed string is `timestamp + ":" + raw body`; the timestamp is Unix seconds. Confirmed on
+  real requests from Grafana 12.3.0 on 2026-12-05 (Q5). Earshot rejects a timestamp older than
+  5 minutes. (Grafana 11.x accepts the HMAC settings but does not sign: the world pins 12.3.0.)
 - **Secret:** env var `GRAFANA_WEBHOOK_SECRET` on both sides. Never in git.
 - **Resolved messages:** sent (do not tick "Disable resolved message").
 - **Grouping:** Grafana notification policy groups by `alertname` and `service`.
@@ -99,10 +100,10 @@ Body: Grafana's default webhook payload, unchanged. Earshot reads these fields:
 | `status` | `firing` opens or updates an incident, `resolved` closes it |
 | `groupKey` | **incident key**: one incident per groupKey while it is firing |
 | `alerts[].fingerprint` | one alert inside the incident; repeats update, never duplicate |
-| `alerts[].startsAt` | start of the alert window |
+| `alerts[].startsAt` | start of the alert window: when the rule began **firing**, about 3 minutes after the symptom began (the rule's `for`). Read it from the `firing` message only: on `resolved`, Grafana sets it to the resolve time, equal to `endsAt` |
 | `alerts[].labels` | must carry the labels below |
 | `alerts[].annotations` | must carry the annotations below |
-| `alerts[].values` | the numbers that crossed the threshold |
+| `alerts[].values` | the numbers that crossed the threshold, by query refId: `A` the measured value, `B` the same reduced, `C` 1 when the threshold is crossed |
 | `alerts[].generatorURL`, `dashboardURL` | the `[Alert]` citation link |
 
 Every alert rule A writes **must** set:
@@ -117,14 +118,16 @@ Every alert rule A writes **must** set:
 | annotation | `runbook_id` | `rb-checkout-timeouts` (id **without** version; Earshot finds the current one) |
 
 Sample payloads live in [`fixtures/`](../fixtures): `alert-firing.json`, `alert-resolved.json`.
-B builds against these until the world exists. A must make the real alerts match them.
+**They are real bodies**, captured from the world's `workers-stall` fault on 2026-12-05
+(Grafana 12.3.0), pretty-printed. The signatures are not kept: tests sign the fixture
+themselves with a test secret. What the real payload taught us, and Earshot must handle:
 
-The fixtures were written from the documentation, not captured. Until one real request has
-been compared with them, Earshot must:
-
-- treat `groupKey` as an opaque string (the real one may be longer than the sample);
-- ignore labels and annotations it does not know (Grafana may add its own, such as a folder label);
-- accept `startsAt` with any RFC 3339 offset, `Z` included.
+- `groupKey` is opaque and longer than the documentation suggested
+  (`{}/{severity="page"}:{alertname="CheckoutTimeoutsHigh", service="checkout-api"}`);
+- Grafana adds fields and labels of its own (`title`, `message`, `valueString`, `orgId`, the
+  label `grafana_folder`): ignore what you do not know;
+- times are UTC with `Z` (`2026-12-05T17:22:40Z`); accept any RFC 3339 offset anyway;
+- `dashboardURL` and `panelURL` carry a `from`/`to` time range around the alert.
 
 ---
 
@@ -254,3 +257,4 @@ Fault names (fixed): `workers-stall`, `bad-deploy`, `db-pool-exhausted`, `paymen
   not filtered by service; symptoms repeated in incident text; Earshot reads `metadata.jsonl`
   for the id list; fixtures marked as unverified.
 - 0.3 — the fake company is renamed TinkerCart (wiki links use `wiki.tinkercart.example`); "Kirana Cart" was too close to KiranaKart, a real company.
+- 0.4 — fixtures replaced with real Grafana 12.3.0 bodies; signed string confirmed as `timestamp:body` (Q5); `startsAt` on resolved messages is the resolve time; `values` carries refIds A, B, C.

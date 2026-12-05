@@ -18,3 +18,5 @@ world/**/prometheus-data/
 world/**/grafana-data/
 .DS_Store
 Thumbs.db
+# Request catcher output
+world/caught/
