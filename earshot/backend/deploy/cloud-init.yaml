@@ -17,6 +17,9 @@ bootcmd:
   # COS drops inbound traffic by default: open Earshot's webhook port (the VPC firewall
   # still decides who may reach it).
   - iptables -w -C INPUT -p tcp --dport 3001 -j ACCEPT 2>/dev/null || iptables -w -A INPUT -p tcp --dport 3001 -j ACCEPT
+  # The dashboard (DASHBOARD_PORT, 8080) gets NO rule on purpose. The container runs with
+  # --network host and the app binds it to 127.0.0.1, so only the VM itself can reach it: use an
+  # SSH tunnel over IAP (deploy/README.md). Do not open 8080 here or in the VPC firewall.
 
 write_files:
   - path: /etc/systemd/system/earshot.service

@@ -33,7 +33,7 @@ say() { printf '\n== %s\n' "$*"; }
 image_tag() {
   local tag
   tag="$(git rev-parse --short HEAD 2>/dev/null || echo manual)"
-  if [ -n "$(git status --porcelain -- . 2>/dev/null)" ]; then tag="${tag}-dirty-$(date -u +%Y%m%d%H%M%S)"; fi
+  if [ -n "$(git status --porcelain -- . ../frontend ../../fixtures 2>/dev/null)" ]; then tag="${tag}-dirty-$(date -u +%Y%m%d%H%M%S)"; fi
   echo "$tag"
 }
 
@@ -116,7 +116,15 @@ build() {
   TAG="$(image_tag)"
   IMAGE="${REGISTRY}/earshot:${TAG}"
   say "Building ${IMAGE} with Cloud Build"
-  g builds submit --region "$REGION" --tag "$IMAGE" .
+  # The image also needs the dashboard frontend and the alert fixtures, which live outside this
+  # folder: assemble a build context that has them (deploy/stage-context.sh).
+  local ctx arg
+  ctx="$(mktemp -d)"
+  bash deploy/stage-context.sh "$ctx"
+  arg="$ctx"
+  if command -v cygpath >/dev/null 2>&1; then arg="$(cygpath -m "$ctx")"; fi # gcloud on Windows wants a Windows path
+  g builds submit --region "$REGION" --tag "$IMAGE" "$arg" || { rm -rf "$ctx"; return 1; }
+  rm -rf "$ctx"
 }
 
 release() {
