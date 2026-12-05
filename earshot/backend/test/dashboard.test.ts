@@ -12,6 +12,8 @@ import { createEarshotServer } from "../src/http/server.ts";
 import { applyPayload, type IntakeResult } from "../src/intake/intake.ts";
 import { parseGrafanaPayload } from "../src/intake/grafana.ts";
 import { IncidentStore } from "../src/intake/store.ts";
+import { createPipeline } from "../src/pipeline.ts";
+import { createPrometheusClient } from "../src/evidence/prometheus.ts";
 import { fileURLToPath } from "node:url";
 import { fixtureJson, TEST_SECRET } from "./helpers.ts";
 
@@ -284,7 +286,7 @@ test("replay: a wrong secret is rejected by the webhook's signature check; nothi
   assert.equal(res.status, 502);
   assert.equal(body.ok, false);
   assert.equal(body.webhookStatus, 401);
-  assert.match(body.error, /signature/);
+  assert.match(body.error, /mismatch/);
   assert.equal(store.list().length, before);
   assert.equal(intakes.length, 0);
 });
@@ -423,4 +425,43 @@ test("defaults: loopback host, port 8080", () => {
   assert.equal(s.host, "127.0.0.1");
   assert.equal(s.port, 8080);
   assert.ok(s.fixturesDir, "the repository's fixtures/ is found from a checkout");
+});
+
+test("a replayed alert, run through the real pipeline, reaches Discord marked [TEST]", async () => {
+  const pstore = new IncidentStore(":memory:");
+  const posted: any[] = [];
+  const delivery = {
+    async post(m: any) { posted.push(m); return "msg-1"; },
+    async edit() {},
+    async postInThread() {},
+  };
+  const pipeline = createPipeline({
+    store: pstore,
+    prometheus: createPrometheusClient("http://127.0.0.1:1", 500),
+    delivery,
+    log: () => {},
+  });
+  const hook = createEarshotServer({ config: { grafana: config.grafana }, store: pstore, onIntake: (r) => pipeline.onIntake(r) });
+  const hookUrl = await listen(hook);
+  const dash = createDashboardServer({
+    config: { ...config, port: Number(new URL(hookUrl).port) },
+    store: pstore,
+    info: { agentOn: false, voiceMode: "off" },
+    settings: settings(),
+  });
+  const url = await listen(dash);
+  const res = await fetch(`${url}/api/replay`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-earshot-dashboard": "1" },
+    body: JSON.stringify({ kind: "firing" }),
+  });
+  assert.equal(res.status, 200);
+  for (let i = 0; i < 50 && posted.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
+  hook.close();
+  dash.close();
+  assert.equal(posted.length, 1, "the briefing was posted");
+  const text = JSON.stringify(posted[0]);
+  assert.match(posted[0].embeds[0].title, /\[TEST\]/);
+  assert.ok(!text.includes("[TEST] [TEST]"), "the tag is not doubled");
+  pstore.close();
 });
