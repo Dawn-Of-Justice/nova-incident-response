@@ -87,7 +87,7 @@ test("a transient Discord failure is retried with backoff and ends in exactly on
   const { store, delivery, logs, clock, pipeline, receive } = await setup();
   delivery.failPosts = 2;
   const opened = receive("alert-firing.json");
-  assert.equal(store.jobs().length, 1, "queued by the intake itself, before any worker runs");
+  assert.deepEqual(store.jobs().map((j) => j.kind), ["brief", "page"], "queued by the intake itself, before any worker runs");
   await pipeline.onIntake(opened);
 
   assert.equal(delivery.posted.length, 0);
@@ -225,7 +225,7 @@ test("a resolve that arrives while the briefing is pending waits, then redraws a
   assert.equal(delivery.threads.length, 0);
   assert.deepEqual(
     store.jobs(1).map((j) => [j.kind, j.state]),
-    [["brief", "pending"], ["resolve", "pending"]],
+    [["brief", "pending"], ["page", "done"], ["resolve", "pending"], ["unpage", "done"]],
   );
 
   clock.t += 5_000;
@@ -266,9 +266,9 @@ test("enqueue keeps one active job per incident and kind", () => {
   const opened = applyPayload(store, parseGrafanaPayload(fixtureJson("alert-firing.json")));
   assert.equal(opened.action, "opened");
   assert.equal(store.enqueueJob(1, "brief", new Date(0).toISOString()), null, "already queued by the intake");
-  assert.equal(store.jobs().length, 1);
+  assert.deepEqual(store.jobs().map((j) => j.kind), ["brief", "page"]);
   applyPayload(store, parseGrafanaPayload(fixtureJson("alert-firing.json")));
-  assert.equal(store.jobs().length, 1, "a repeat of the alert queues nothing");
+  assert.equal(store.jobs().length, 2, "a repeat of the alert queues nothing");
 });
 
 test("a database made by the previous schema opens, migrates and is usable", () => {

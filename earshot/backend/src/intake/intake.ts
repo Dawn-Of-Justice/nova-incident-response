@@ -43,6 +43,7 @@ export function applyPayload(
       store.resolve(open.id, resolvedAt);
       // Queued in the same transaction as the change, so a restart right after the 2xx loses nothing.
       store.enqueueJob(open.id, "resolve", DUE_NOW);
+      store.enqueueJob(open.id, "unpage", DUE_NOW);
       return { action: "resolved", incident: store.get(open.id)! };
     }
 
@@ -51,7 +52,10 @@ export function applyPayload(
     for (const alert of pageAlerts) {
       store.upsertAlert(incident.id, alert, toIsoUtc(alert.startsAt)!, toIsoUtc(alert.endsAt));
     }
-    if (!open) store.enqueueJob(incident.id, "brief", DUE_NOW);
+    if (!open) {
+      store.enqueueJob(incident.id, "brief", DUE_NOW);
+      store.enqueueJob(incident.id, "page", DUE_NOW);
+    }
     return { action: open ? "updated" : "opened", incident: store.get(incident.id)! };
   });
 }

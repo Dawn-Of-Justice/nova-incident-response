@@ -457,7 +457,7 @@ test("the transcriber gets language hints and the call word, so Nova is not hear
   assert.match(String(c.systemInstruction), /^You are Nova/);
 });
 
-test("the greeting still plays if someone talks while it is being made, and the window closes after 15 s", async () => {
+test("the greeting still plays if someone talks while it is being made, and the window closes after 30 s", async () => {
   const { agent, gemini, got, clock } = agentWith();
   await agent.start();
   agent.greet();
@@ -470,7 +470,7 @@ test("the greeting still plays if someone talks while it is being made, and the 
 
   // A greeting Gemini never answered does not wave later talk through.
   agent.greet();
-  clock.t += 16_000;
+  clock.t += 31_000;
   await exchange(gemini, "did you restart the workers?", "Workers stopped.");
   assert.equal(got.audio.length, 1, "unaddressed talk after the window is muted again");
 });

@@ -17,6 +17,7 @@ import { sayable, sayAlertName, sayFor, sayService, saySignal } from "./voice/au
 import type { Turn } from "./voice/live.ts";
 import { createPostmortem, type Postmortem } from "./agent/postmortem.ts";
 import { buildPostmortem, buildTranscript } from "./report.ts";
+import type { Pager } from "./paging/pagerduty.ts";
 import { currentRunbook, type Corpus, type CorpusDocuments } from "./agent/corpus.ts";
 import { move, parseRunbook, type RunbookAction, type RunbookStep, type Walk } from "./agent/runbook.ts";
 
@@ -26,6 +27,10 @@ export interface Delivery {
   edit(messageId: string, message: MessageJson): Promise<void>;
   /** Posts messages, silently, in a thread under an existing message (started if needed). */
   postInThread(messageId: string, threadName: string, messages: (MessageJson | string)[]): Promise<void>;
+  /** An incident opened: Nova goes to the voice bridge to wait for the responder (optional). */
+  incidentOpened?(incident: Incident): void;
+  /** An incident resolved: Nova may leave the bridge if nobody is in it (optional). */
+  incidentResolved?(incident: Incident): void;
 }
 
 export interface PipelineDeps {
@@ -40,6 +45,8 @@ export interface PipelineDeps {
   jobs?: Pick<JobWorkerOptions, "backoffMs" | "pollMs">;
   /** The postmortem draft after resolve. Without it, the deterministic parts are posted and follow-ups say why they are missing. */
   postmortem?: Postmortem;
+  /** Pages the on-call engineer (PagerDuty). Without it, page and unpage jobs do nothing. */
+  pager?: Pager;
   /** The corpus, for the runbook navigator (runbook text). Without it, walkthroughs say runbooks are not connected. */
   corpus?: Corpus & CorpusDocuments;
 }
@@ -225,6 +232,22 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
     if (incident.discordMessageId) store.markReportPosted(incident.id, now().toISOString());
   }
 
+  /** Pages the on-call engineer, unless the incident already resolved (then there is nothing to wake anyone for). */
+  async function pageJob(incidentId: number): Promise<void> {
+    const incident = store.get(incidentId);
+    if (!deps.pager || !incident || incident.status !== "firing") return;
+    await deps.pager.trigger(incident, store.alerts(incident.id));
+    log("on-call engineer paged", { incidentId, via: "pagerduty" });
+  }
+
+  /** Closes the page. Harmless for an incident that was never paged. */
+  async function unpageJob(incidentId: number): Promise<void> {
+    const incident = store.get(incidentId);
+    if (!deps.pager || !incident) return;
+    await deps.pager.resolve(incident);
+    log("page resolved", { incidentId, via: "pagerduty" });
+  }
+
   const jobs = createJobWorker({
     store,
     log,
@@ -234,6 +257,8 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       brief: { maxAttempts: 5, run: (j) => briefJob(j.incidentId), giveUp: (j, err) => briefGiveUp(j.incidentId, err) },
       consult: { maxAttempts: 3, run: (j) => consultJob(j.incidentId), giveUp: (j, err) => consultGiveUp(j.incidentId, err) },
       resolve: { maxAttempts: 5, run: (j) => resolveJob(j.incidentId) },
+      page: { maxAttempts: 6, run: (j) => pageJob(j.incidentId), giveUp: async (j, err) => log("could not page the on-call engineer", { incidentId: j.incidentId, error: String(err) }) },
+      unpage: { maxAttempts: 6, run: (j) => unpageJob(j.incidentId) },
     },
   });
 
@@ -312,14 +337,29 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
     }
   }
 
+  /** Voice-room hooks must never hold up or break the briefing. */
+  function notify(hook: () => void): void {
+    try {
+      hook();
+    } catch (err) {
+      log("voice bridge hook failed", { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   return {
     jobs,
 
     async onIntake(result) {
       // Normally already queued by applyPayload, in the same transaction as the incident.
-      if (result.action === "opened") jobs.enqueue(result.incident.id, "brief");
-      else if (result.action === "resolved") jobs.enqueue(result.incident.id, "resolve");
-      else return;
+      if (result.action === "opened") {
+        jobs.enqueue(result.incident.id, "brief");
+        jobs.enqueue(result.incident.id, "page");
+        notify(() => delivery.incidentOpened?.(result.incident));
+      } else if (result.action === "resolved") {
+        jobs.enqueue(result.incident.id, "resolve");
+        jobs.enqueue(result.incident.id, "unpage");
+        notify(() => delivery.incidentResolved?.(result.incident));
+      } else return;
       await jobs.tick();
     },
 

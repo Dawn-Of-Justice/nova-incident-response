@@ -11,6 +11,7 @@ import { IncidentStore } from "./intake/store.ts";
 import { createPipeline, logDelivery } from "./pipeline.ts";
 import { createAgent } from "./agent/agent.ts";
 import { createCorpus } from "./agent/corpus.ts";
+import { createPagerDuty } from "./paging/pagerduty.ts";
 import { createEnterprise } from "./agent/enterprise.ts";
 import { createGeminiModel, createPostmortem, DEFAULT_LOCATION, DEFAULT_MODEL } from "./agent/postmortem.ts";
 import { createGoogleSpeech, DEFAULT_PHRASES } from "./voice/google.ts";
@@ -89,7 +90,27 @@ const postmortem = createPostmortem({
   log,
 });
 
-const pipeline = createPipeline({ store, prometheus, delivery: bot ?? logDelivery(log), log, postmortem, ...(agent ? { agent } : {}), ...(corpus ? { corpus } : {}) });
+// Paging the on-call engineer through PagerDuty (Events API v2): on whenever the integration key
+// is set. The page links to the Discord bridge, so it needs the Discord ids.
+const pager =
+  env.PAGERDUTY_ROUTING_KEY && config.discord
+    ? createPagerDuty({
+        routingKey: env.PAGERDUTY_ROUTING_KEY,
+        links: { guildId: config.discord.guildId, incidentChannelId: config.discord.incidentChannelId, voiceChannelId: config.discord.voiceChannelId },
+      })
+    : undefined;
+log(pager ? "paging on (PagerDuty)" : "paging off: set PAGERDUTY_ROUTING_KEY to page the on-call engineer");
+
+const pipeline = createPipeline({
+  store,
+  prometheus,
+  delivery: bot ?? logDelivery(log),
+  log,
+  postmortem,
+  ...(agent ? { agent } : {}),
+  ...(corpus ? { corpus } : {}),
+  ...(pager ? { pager } : {}),
+});
 if (bot) {
   bot.handlers = pipeline;
   await bot.start();

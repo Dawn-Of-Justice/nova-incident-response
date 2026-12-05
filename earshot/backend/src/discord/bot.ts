@@ -46,7 +46,7 @@ function formatTurn(turn: Turn, incident: Incident | null): string {
 }
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
-type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook">;
+type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident">;
 
 const ASK = new SlashCommandBuilder()
   .setName("ask")
@@ -58,6 +58,8 @@ const LISTEN = new SlashCommandBuilder()
   .setDescription("Ask Nova a question out loud in the incident voice channel");
 
 const NO_PINGS = { parse: [] as never[] };
+/** How long Nova waits in the bridge for a responder before leaving (it comes back when one joins). */
+const WAIT_FOR_RESPONDER_MS = 30 * 60_000;
 
 export class DiscordBot implements Delivery {
   readonly client: Client;
@@ -73,6 +75,8 @@ export class DiscordBot implements Delivery {
   private room: VoiceRoom | null = null;
   /** Each /listen gets a number; only the latest question may speak its answer. */
   private latestQuestion = 0;
+  /** Nova is in the bridge waiting for a responder; it leaves if nobody comes in this time. */
+  private waitTimer: NodeJS.Timeout | null = null;
 
   constructor(config: DiscordConfig, log: Log, voice: VoiceProviders | null = null) {
     this.config = config;
@@ -128,11 +132,14 @@ export class DiscordBot implements Delivery {
       this.log("discord: the on-call role was not found in the server", { roleId: this.config.oncallRoleId });
     }
 
-    // Responders already in the voice channel when Earshot starts: join them now.
+    // Responders already in the voice channel when Earshot starts: join them now. An incident
+    // still open from before a restart: go back to the bridge and wait.
     if (this.voice?.mode === "live") {
       for (const state of guild.voiceStates.cache.values()) {
         if (state.channelId === this.config.voiceChannelId && this.isAllowed(state.id)) this.speakerJoined(state.id);
       }
+      const open = this.handlers?.currentIncident();
+      if (open) this.incidentOpened(open);
     }
   }
 
@@ -166,7 +173,13 @@ export class DiscordBot implements Delivery {
           events,
           this.log,
         ),
-      // No recorded greeting: LiveAgent.greet() says hello in Gemini's own voice.
+      // No recorded greeting: LiveAgent.greet() says hello in Gemini's own voice, with the
+      // incident when one is open (the spoken summary is the same one a question gets).
+      incidentSummary: async () => {
+        if (!this.handlers?.currentIncident()) return null;
+        const answer = await this.handlers.ask("What is happening?", "voice", { voice: true });
+        return answer?.spoken ?? null;
+      },
       announce: async (text) => void (await this.postVoiceLog(text)),
       postTurn: async (turn) => {
         const incident = this.handlers?.recordVoiceTurn(turn) ?? null;
@@ -178,6 +191,7 @@ export class DiscordBot implements Delivery {
   }
 
   private speakerJoined(userId: string): void {
+    this.stopWaiting();
     const room = this.voiceRoom();
     room?.addSpeaker(userId).catch((err) => this.log("voice: could not start", { error: err instanceof Error ? err.message : String(err) }));
   }
@@ -185,7 +199,50 @@ export class DiscordBot implements Delivery {
   private speakerLeft(userId: string): void {
     if (!this.room) return;
     this.room.removeSpeaker(userId);
-    if (this.room.speakerCount === 0) this.room.leave();
+    if (this.room.speakerCount > 0) return;
+    // The last responder left. With an incident still open, Nova stays and waits for the next.
+    if (this.handlers?.currentIncident()) this.startWaiting();
+    else this.room.leave();
+  }
+
+  /**
+   * An incident opened (or was open at startup): Nova goes to the voice bridge and gets ready
+   * (Discord and Gemini Live connected, the incident fetched) before anyone arrives, so the
+   * responder who answers the page walks into a room where it is already waiting.
+   */
+  incidentOpened(incident: Incident): void {
+    if (this.voice?.mode !== "live") return;
+    const room = this.voiceRoom();
+    if (!room) return;
+    if (room.speakerCount === 0) this.startWaiting();
+    room
+      .prepare()
+      .then(() => this.log("voice: waiting in the bridge", { incidentId: incident.id }))
+      .catch((err) => this.log("voice: could not go to the bridge", { incidentId: incident.id, error: err instanceof Error ? err.message : String(err) }));
+  }
+
+  /** The incident resolved: with nobody in the bridge, Nova leaves (with people there, it stays until they go). */
+  incidentResolved(_incident: Incident): void {
+    if (!this.room || this.room.speakerCount > 0 || this.handlers?.currentIncident()) return;
+    this.stopWaiting();
+    this.room.leave();
+  }
+
+  private startWaiting(): void {
+    this.stopWaiting();
+    this.waitTimer = setTimeout(() => {
+      this.waitTimer = null;
+      if (!this.room || this.room.speakerCount > 0) return;
+      this.room.leave();
+      this.log("voice: nobody came, left the bridge", { minutes: WAIT_FOR_RESPONDER_MS / 60_000 });
+      void this.postVoiceLog(`Nobody joined in ${WAIT_FOR_RESPONDER_MS / 60_000} minutes, so Nova left the bridge. Join the voice channel to bring it back.`).catch(() => {});
+    }, WAIT_FOR_RESPONDER_MS);
+    this.waitTimer.unref?.();
+  }
+
+  private stopWaiting(): void {
+    if (this.waitTimer) clearTimeout(this.waitTimer);
+    this.waitTimer = null;
   }
 
   /**

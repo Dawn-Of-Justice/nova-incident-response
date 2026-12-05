@@ -20,9 +20,19 @@ export interface LiveSessionLike {
   close(): void;
 }
 
-/** What Nova is asked to say when it joins: in its own voice, so the room hears the voice it will answer in. */
+/** What Nova is asked to say when someone joins: in its own voice, so the room hears the voice it will answer in. */
 export const GREETING_PROMPT =
-  'You have just joined the voice call. Greet the engineers in one short, friendly sentence: say you are Nova and that they can say "Nova" when they want you. Do not call any tool.';
+  'Someone has just joined the voice call. Greet them in one short, friendly sentence: say you are Nova and that they can say "Nova" when they want you. Do not call any tool.';
+
+/** The greeting when an incident is open: who Nova is, then what is going on, from Earshot's own facts. */
+export function incidentGreeting(summary: string): string {
+  return [
+    "An on-call engineer has just joined the voice call during an incident. You were waiting for them.",
+    "Greet them in a few words as Nova, then tell them what is going on, using only this summary and keeping every fact and number exactly as given:",
+    summary,
+    'Then ask in one short sentence whether they want the details or a walk through the runbook. Do not call any tool for this greeting. Be calm and quick: this is the first thing they hear.',
+  ].join("\n");
+}
 
 export interface LiveCallbacks {
   onmessage: (message: LiveServerMessage) => void;
@@ -184,8 +194,8 @@ export function saysEarshot(text: string): boolean {
   return NOVA_LATIN.test(t) || NOVA_INDIC.test(t) || LATIN_NAME.test(t) || INDIC_NAME.test(t);
 }
 const FOLLOW_UP_MS = 20_000;
-/** A greeting reply must finish within this; after it, replies are gated as usual again. */
-const GREETING_MS = 15_000;
+/** A greeting (with an incident summary, up to about 20 s of speech) must finish within this; after it, replies are gated as usual again. */
+const GREETING_MS = 30_000;
 
 /**
  * The words that steer a runbook walkthrough, accepted without the name from the person who
@@ -303,10 +313,11 @@ export class LiveAgent {
   }
 
   /** Says hello in Gemini's own voice. The reply has no question, so the name gate lets it through. */
-  greet(): void {
+  greet(summary?: string): void {
     if (!this.session?.sendClientContent) return;
     this.greetingUntil = this.now() + GREETING_MS;
-    this.session.sendClientContent({ turns: [{ role: "user", parts: [{ text: GREETING_PROMPT }] }], turnComplete: true });
+    const text = summary ? incidentGreeting(summary) : GREETING_PROMPT;
+    this.session.sendClientContent({ turns: [{ role: "user", parts: [{ text }] }], turnComplete: true });
   }
 
   /** The person whose audio is being sent now (the floor holder). */

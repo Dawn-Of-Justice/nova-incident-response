@@ -34,8 +34,12 @@ export interface VoiceAgent {
   stop(): void;
   /** Who holds the floor now: used to allow follow-ups only from the person just answered. */
   noteSpeaker?(userId: string): void;
-  /** Says hello in the agent's own voice (Gemini Live), so the first thing heard is Nova itself. */
-  greet?(): void;
+  /**
+   * Says hello in the agent's own voice (Gemini Live), so the first thing heard is Nova itself.
+   * With a summary (an incident is open), the hello carries it: the responder hears what is
+   * going on before they ask.
+   */
+  greet?(summary?: string): void;
 }
 
 export interface RoomOptions {
@@ -43,8 +47,10 @@ export interface RoomOptions {
   channelId: string;
   adapterCreator: DiscordGatewayAdapterCreator;
   createAgent(events: LiveEvents): VoiceAgent;
-  /** Optional spoken greeting (Ogg Opus) played once on joining */
+  /** Optional recorded greeting (Ogg Opus), for an agent that cannot greet in its own voice */
   greeting?: () => Promise<Buffer | null>;
+  /** What is going on, to say when the first responder arrives (null: no open incident) */
+  incidentSummary?: () => Promise<string | null>;
   /** Text posted when Earshot starts listening */
   announce(text: string): Promise<void>;
   postTurn(turn: Turn): Promise<void>;
@@ -102,6 +108,7 @@ export class VoiceRoom {
     stream.on("error", (err) => this.options.log("voice: incoming audio failed", { userId, error: err.message }));
     this.speakers.set(userId, { stream, decoder });
     this.options.log("voice: listening to", { userId, speakers: this.speakers.size });
+    if (this.speakers.size === 1) this.greetFirstSpeaker();
   }
 
   removeSpeaker(userId: string): void {
@@ -180,10 +187,33 @@ export class VoiceRoom {
       }
     }, MIX_TICK_MS);
 
-    // Announce and greet without holding up listening.
     say("Nova joined the voice channel and is listening to allowlisted responders. Say \"Nova\" to ask about the incident.");
-    // The greeting in Nova's own (Gemini) voice; a recorded greeting only if the agent cannot.
-    if (agent.greet) return agent.greet();
+  }
+
+  /**
+   * Go to the channel and get ready before anyone is there (an incident just opened): Discord
+   * and Gemini Live connect now, so Nova can speak the moment a responder joins. Nothing is
+   * sent to Gemini until someone is in the room.
+   */
+  async prepare(): Promise<void> {
+    if (this.connection) return;
+    this.joining ??= this.join().finally(() => (this.joining = null));
+    await this.joining;
+  }
+
+  /** The first person arrived: greet them, with the incident if one is open. */
+  private greetFirstSpeaker(): void {
+    const agent = this.agent;
+    if (!agent) return;
+    if (agent.greet) {
+      const summary = this.options.incidentSummary?.() ?? Promise.resolve(null);
+      void summary
+        .catch(() => null)
+        .then((text) => {
+          if (this.agent === agent && this.speakers.size > 0) agent.greet!(text ?? undefined);
+        });
+      return;
+    }
     void this.options
       .greeting?.()
       .then((greeting) => {

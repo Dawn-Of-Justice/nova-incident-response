@@ -99,6 +99,23 @@ setup() {
   status
 }
 
+# The PagerDuty Events API v2 integration key, into Secret Manager. Asks for the key without
+# showing it, so it never lands in a file, the shell history or a chat. Run it yourself.
+pagerduty() {
+  local secret=earshot-pagerduty-routing-key key
+  if ! g secrets describe "$secret" >/dev/null 2>&1; then
+    g secrets create "$secret" --replication-policy automatic --format none
+    say "created secret $secret"
+  fi
+  g secrets add-iam-policy-binding "$secret" --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor --format none
+  read -r -s -p "PagerDuty integration key (Events API v2, input hidden): " key; echo
+  [ -n "$key" ] || { echo "No key given; nothing stored."; exit 1; }
+  printf '%s' "$key" | g secrets versions add "$secret" --data-file=- --format none
+  unset key
+  say "stored a new version of $secret; earshot-server can read it"
+  echo "Next: set PAGERDUTY_ROUTING_KEY=sm://$secret in deploy/production.env and run: deploy/deploy.sh release"
+}
+
 secrets() {
   [ -f .env ] || { echo "No .env here"; exit 1; }
   copy() {
@@ -148,6 +165,7 @@ status() {
 case "${1:-}" in
   setup) setup ;;
   secrets) secrets ;;
+  pagerduty) pagerduty ;;
   release) release ;;
   status) status ;;
   *) sed -n '2,12p' "$0"; exit 1 ;;

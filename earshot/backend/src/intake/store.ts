@@ -27,7 +27,8 @@ export interface Incident {
   reportPostedAt?: string | null;
 }
 
-export type JobKind = "brief" | "consult" | "resolve";
+/** brief, consult, resolve: the briefing and report. page, unpage: the PagerDuty page (no-ops without a pager). */
+export type JobKind = "brief" | "consult" | "resolve" | "page" | "unpage";
 export type JobState = "pending" | "running" | "done" | "failed";
 
 /** One unit of background work for an incident (see queue.ts). */
@@ -129,7 +130,9 @@ CREATE INDEX IF NOT EXISTS jobs_due ON jobs (state, next_at);
 
 // Briefing before consult before resolve: a job waits while an earlier step of the same incident
 // is still active, so the report never overtakes the briefing.
-const KIND_RANK = "CASE %K WHEN 'brief' THEN 0 WHEN 'consult' THEN 1 ELSE 2 END";
+// The page and the unpage rank with the briefing, so paging never waits for Discord or Gemini
+// Enterprise (a page job for an incident that already resolved does nothing, so order is safe).
+const KIND_RANK = "CASE %K WHEN 'brief' THEN 0 WHEN 'page' THEN 0 WHEN 'unpage' THEN 0 WHEN 'consult' THEN 1 ELSE 2 END";
 const rank = (column: string) => KIND_RANK.replace("%K", column);
 
 type Row = Record<string, unknown>;
