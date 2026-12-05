@@ -121,6 +121,20 @@ export class VoiceRoom {
 
   private async join(): Promise<void> {
     const { log } = this.options;
+    const startedAt = Date.now();
+    const say = (text: string) => void this.options.announce(text).catch((err) => log("voice: could not post", { error: String(err) }));
+    const agent = this.options.createAgent({
+      onAudio: (pcm) => this.playChunk(pcm),
+      onInterrupted: () => this.stopReply("interrupted"),
+      onSpeechEnd: () => this.endReply(),
+      onTurn: (turn) => void this.options.postTurn(turn).catch((err) => log("voice: could not post a turn", { error: String(err) })),
+      onLost: (reason) => say(`Nova lost its voice connection (${reason}). Leave and rejoin the voice channel to restart it.`),
+    });
+    // Gemini Live (about 2 s from here to us-central1) and the Discord voice handshake do not
+    // depend on each other: start both at once, so Nova can speak as soon as it is in the room.
+    const agentReady = agent.start();
+    agentReady.catch(() => {}); // handled below; never an unhandled rejection meanwhile
+
     const connection = joinVoiceChannel({
       guildId: this.options.guildId,
       channelId: this.options.channelId,
@@ -132,22 +146,16 @@ export class VoiceRoom {
       await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
     } catch (err) {
       connection.destroy();
+      void agentReady.then(() => agent.stop(), () => {});
       throw new Error(`could not join the voice channel (${err instanceof Error ? err.message : err})`);
     }
     connection.subscribe(this.player);
     this.connection = connection;
-    log("voice: joined", { channel: this.options.channelId });
+    log("voice: joined", { channel: this.options.channelId, ms: Date.now() - startedAt });
 
-    const say = (text: string) => void this.options.announce(text).catch((err) => log("voice: could not post", { error: String(err) }));
-    const agent = this.options.createAgent({
-      onAudio: (pcm) => this.playChunk(pcm),
-      onInterrupted: () => this.stopReply("interrupted"),
-      onSpeechEnd: () => this.endReply(),
-      onTurn: (turn) => void this.options.postTurn(turn).catch((err) => log("voice: could not post a turn", { error: String(err) })),
-      onLost: (reason) => say(`Nova lost its voice connection (${reason}). Leave and rejoin the voice channel to restart it.`),
-    });
     try {
-      await agent.start();
+      await agentReady;
+      log("voice: ready to talk", { ms: Date.now() - startedAt });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       connection.destroy();

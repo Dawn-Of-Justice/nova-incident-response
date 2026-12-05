@@ -184,6 +184,8 @@ export function saysEarshot(text: string): boolean {
   return NOVA_LATIN.test(t) || NOVA_INDIC.test(t) || LATIN_NAME.test(t) || INDIC_NAME.test(t);
 }
 const FOLLOW_UP_MS = 20_000;
+/** A greeting reply must finish within this; after it, replies are gated as usual again. */
+const GREETING_MS = 15_000;
 
 /**
  * The words that steer a runbook walkthrough, accepted without the name from the person who
@@ -243,8 +245,11 @@ export class LiveAgent {
   /** A runbook_step call was refused: whatever Gemini says in reply to it is muted (until the next speech) */
   private refusedTurn = false;
   private decideTimer: NodeJS.Timeout | null = null;
-  /** The greeting was asked for and its reply has not finished yet */
-  private greeting = false;
+  /** Until when a reply counts as the greeting (it was asked for and has not finished); 0 when none */
+  private greetingUntil = 0;
+  private get greeting(): boolean {
+    return this.now() < this.greetingUntil;
+  }
   private readonly settings: LiveSettings;
   private readonly tools: LiveTools;
   private readonly events: LiveEvents;
@@ -300,7 +305,7 @@ export class LiveAgent {
   /** Says hello in Gemini's own voice. The reply has no question, so the name gate lets it through. */
   greet(): void {
     if (!this.session?.sendClientContent) return;
-    this.greeting = true;
+    this.greetingUntil = this.now() + GREETING_MS;
     this.session.sendClientContent({ turns: [{ role: "user", parts: [{ text: GREETING_PROMPT }] }], turnComplete: true });
   }
 
@@ -392,7 +397,8 @@ export class LiveAgent {
       return;
     }
     // Nothing transcribed yet even after waiting: we cannot tell, so do not drop a real answer.
-    this.turn.gate = !this.turn.heard.trim() || this.addressed() ? "allow" : "mute";
+    // The greeting always plays, even if someone started talking while it was being generated.
+    this.turn.gate = this.greeting || !this.turn.heard.trim() || this.addressed() ? "allow" : "mute";
     if (this.turn.gate === "allow") for (const chunk of this.turn.held) this.events.onAudio(chunk);
     else this.log("live: not addressed, muting the reply", { heard: this.turn.heard.trim().slice(0, 160) });
     this.turn.held = [];
@@ -420,13 +426,12 @@ export class LiveAgent {
       this.log("live: muted reply was", { said: said.slice(0, 160) });
       return;
     }
-    if (this.greeting && !heard) {
+    if (this.greeting) {
       // The hello: played, but not an answer to anyone (no follow-up window, not in the report).
-      this.greeting = false;
-      this.log("live: greeted", { said: said.slice(0, 160) });
+      this.greetingUntil = 0;
+      this.log("live: greeted", { said: said.slice(0, 160), ...(heard ? { heardMeanwhile: heard.slice(0, 160) } : {}) });
       return;
     }
-    this.greeting = false;
     this.lastAnswerAt = this.now();
     this.lastAnswerSpeaker = turn.speaker;
     this.events.onTurn({ heard, said, sources: turn.sources, interrupted: turn.interrupted });

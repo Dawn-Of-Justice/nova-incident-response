@@ -456,3 +456,21 @@ test("the transcriber gets language hints and the call word, so Nova is not hear
   assert.equal((c.inputAudioTranscription as any).customVocabulary[0], "Nova");
   assert.match(String(c.systemInstruction), /^You are Nova/);
 });
+
+test("the greeting still plays if someone talks while it is being made, and the window closes after 15 s", async () => {
+  const { agent, gemini, got, clock } = agentWith();
+  await agent.start();
+  agent.greet();
+  gemini.say({ serverContent: { inputTranscription: { text: "hello hello, can you hear me" } } }); // as in production
+  gemini.say({ serverContent: { modelTurn: { parts: [{ inlineData: { data: pcm([7]).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } });
+  gemini.say({ serverContent: { outputTranscription: { text: "Hi everyone, I'm Nova." } } });
+  gemini.say({ serverContent: { turnComplete: true } });
+  assert.equal(got.audio.length, 1, "not muted");
+  assert.equal(got.turns.length, 0);
+
+  // A greeting Gemini never answered does not wave later talk through.
+  agent.greet();
+  clock.t += 16_000;
+  await exchange(gemini, "did you restart the workers?", "Workers stopped.");
+  assert.equal(got.audio.length, 1, "unaddressed talk after the window is muted again");
+});
