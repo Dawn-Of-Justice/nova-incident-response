@@ -71,10 +71,14 @@ window: exactly what you confirmed for Q5.
 The Discord server now has an `#alerts` channel for the raw alert storm, next to Earshot's
 calm briefing in `#incidents`. It is read-only for people; webhooks still post.
 
-- In Discord: `#alerts` → Edit Channel → Integrations → Webhooks → New Webhook, name it
-  "Grafana", copy the URL. The URL is a secret: world `.env` only.
-- Provision a Discord contact point with it and route `severity=ticket` there. `page` stays
-  Earshot only (contract section 1).
+- [x] Provisioning: the three ticket rules, the `discord-alerts` contact point and the route
+  are in your commit `d75b0ef` (merged into `main`).
+- [ ] The real webhook: in Discord, `#alerts` → Edit Channel → Integrations → Webhooks →
+  New Webhook, name it "Grafana", copy the URL into the world `.env` as
+  `DISCORD_ALERTS_WEBHOOK_URL`, restart Grafana. The URL is a secret: `.env` only. Until then
+  tickets fail against the placeholder, as you noted. You need Manage Webhooks on the server
+  for this; I can give your account the right role, or create the webhook and hand you the URL
+  privately.
 
 ### 6. Keep the deploy history in step with Discord
 
