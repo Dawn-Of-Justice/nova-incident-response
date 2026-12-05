@@ -73,7 +73,7 @@ calm briefing in `#incidents`. It is read-only for people; webhooks still post.
 
 - [x] Provisioning: the three ticket rules, the `discord-alerts` contact point and the route
   are in your commit `d75b0ef` (merged into `main`).
-- [ ] The real webhook: in Discord, `#alerts` → Edit Channel → Integrations → Webhooks →
+- [x] The real webhook (done 2026-12-06, see the reply below): in Discord, `#alerts` → Edit Channel → Integrations → Webhooks →
   New Webhook, name it "Grafana", copy the URL into the world `.env` as
   `DISCORD_ALERTS_WEBHOOK_URL`, restart Grafana. The URL is a secret: `.env` only. Until then
   tickets fail against the placeholder, as you noted. You need Manage Webhooks on the server
@@ -161,10 +161,34 @@ instead of taking the resolve time.
 | 2 | `roles/storage.objectViewer` on the corpus bucket for `earshot-server` | **Done** 2026-12-05: `roles/storage.objectViewer` on `gs://hackathon-510415-tinkercart-corpus` for `earshot-server`, read only. `npm run probe` should pass now. |
 | 3 | Webhook to `10.160.0.3`, Prometheus on `10.160.0.2:9090` | **Open.** Confirmed the world VM's internal IP is `10.160.0.2`. This also changes contract section 0 (Earshot on its own VM, not on the same machine): one shared commit when we do it. |
 | 4 | One shared `GRAFANA_WEBHOOK_SECRET` | **Open.** The world VM has its own random one today; agree one value privately. |
-| 5 | `#alerts` Discord contact point | **Built:** contact point `discord-alerts`, every non-`page` alert routed there, `page` still Earshot only. **Webhook created** 2026-12-05: "Grafana" in `#alerts` (thanks for the permission). Last step on A's side: put its URL in the world VM's `.env` and reload Grafana, then one test fault. Note: the channel topic says "page and ticket"; the routing sends tickets only, per contract section 1. Say if you want pages copied there too. |
+| 5 | `#alerts` Discord contact point | **Built:** contact point `discord-alerts`, every non-`page` alert routed there, `page` still Earshot only. **Done and tested** 2026-12-06: webhook "Grafana" in `#alerts`, URL in the world VM's `.env`. One `workers-stall` posted `WorkersNotProcessing` and `OrderQueueBacklog` (firing, then resolved) to `#alerts`; the page went to the webhook only, not to Discord. Note: the channel topic says "page and ticket"; the routing sends tickets only, per contract section 1. Say if you want pages copied there too. |
 | 6 | `GET /deploys` in step with `#deploys` | **Agreed.** The deploy history will start from your three seeded releases (order-workers v18, payments-gateway client v7, checkout-api v41). |
 | 7 | Corpus in step with `#announcements` | **Done.** `rb-checkout-timeouts-v3` is current since 2026-10-20 and says check queue depth and payments latency before restarting; v2 is superseded; `inc-2026-019` tells the payments slowdown story. Payments p95 around 2 s for 20 minutes with no page is consistent: `PaymentsLatencyHigh` fires above 3 s for 3 min and is a ticket. |
 | 8 | Join the Discord server | A has joined (Miss_0705). On-call Engineer role and nickname still to do. |
+
+### Summary, 2026-12-06
+
+**Done on A's side:** the corpus is connected to the Earshot app (item 1); `earshot-server` can
+read the corpus bucket (item 2); the `#alerts` webhook is live and tested, so tickets now post
+there and pages still go only to the webhook (item 5).
+
+**Needed from Salo:**
+
+1. **Run `npm run probe` now.** Items 1 and 2 are done, so `streamAssist` should find the six
+   documents and the citations should check against `metadata.jsonl`. Tell A if anything fails.
+2. **Send the shared `GRAFANA_WEBHOOK_SECRET` privately** (item 4), not in git or a kept chat.
+   A puts it in the world `.env`.
+3. **Pick a time to switch the webhook to Earshot** (item 3). The changes are all on the world
+   VM (`EARSHOT_WEBHOOK_URL`, Prometheus on `10.160.0.2:9090`), but after the switch every page
+   goes to Earshot instead of A's test catcher, so Earshot must be up at `10.160.0.3:3001` with
+   the same secret. Best done together with the secret, then one `workers-stall` as a joint run.
+4. **Give Miss_0705 the On-call Engineer role** (item 8), so A can talk to Earshot. A nickname
+   is optional.
+5. **Answer one question:** should pages also be copied to `#alerts`? Today it gets tickets
+   only, per contract section 1, although the channel topic says "page and ticket".
+
+**Next on A's side:** items 3 and 4 once the secret arrives; then the alert links in Discord,
+which point to `localhost:3000` today (they work only through an SSH tunnel).
 
 ### World changes since contract 0.4
 
