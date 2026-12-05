@@ -72,7 +72,7 @@ Gemini Enterprise console.
 
 ## What to build
 
-### A1. The shop ("Kirana Cart")
+### A1. The shop ("TinkerCart")
 
 Three small processes plus a database, in one `docker-compose.yml`:
 
