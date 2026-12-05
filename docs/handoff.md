@@ -246,3 +246,28 @@ if anything there does not match the world VM.
 
 **Alert links:** fine to point them at whatever address you pick for Grafana; Earshot shows the
 `generatorUrl` and `dashboardURL` Grafana sends, unchanged.
+
+### Earshot changes, 2026-12-06 (later)
+
+Nothing here needs a change on the world side, except the two runbook requests at the end.
+
+- **Retries:** briefings are now jobs kept in Earshot's database. If Discord, Prometheus or
+  Gemini Enterprise fails, Earshot retries for about 3 minutes, then posts "briefing
+  unavailable" with the alert's own facts. A restart picks unfinished jobs back up, and a
+  briefing is never posted twice.
+- **Draft postmortem:** when an incident resolves, its thread now starts with a DRAFT
+  postmortem: a timeline where every line has a source, what the records said, suggested
+  follow-ups (checked in code against the timeline), and any superseded runbook the briefing
+  had to warn about, flagged with its owner from `structData.owner`.
+- **Runbook navigator:** "Earshot, walk me through the runbook" reads the alert's current
+  runbook one step at a time from the HTML in the bucket (v3 gives 7 steps, from the `<ol>`
+  lists under each `<h2>`). Two requests for the runbook HTML:
+  1. **Mark steps that need a person** with `data-human-check="true"` (or
+     `class="human-check"`) on the `<li>`. Today only the ⚠️ in mitigation 1 is picked up.
+     Check 3 (look for a long-running query) and mitigation 3 (cancel the query) may also
+     deserve it.
+  2. **Mark alternatives:** mitigations 2 and 3 are "pick the one that applies", not steps
+     in order. `<ol class="options">` (or `data-conditional` on the `<li>`) would let Earshot
+     say so.
+  Also keep the header "Status:" line in step with `metadata.jsonl`: Earshot refuses to walk a
+  document whose own header says it is not current.
