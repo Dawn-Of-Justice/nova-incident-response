@@ -1,6 +1,6 @@
 # The contract between `world/` and `earshot/`
 
-Version 0.2 (draft, 2026-12-05). Both people agree to this before building. A change here is a
+Version 0.3 (draft, 2026-12-05). Both people agree to this before building. A change here is a
 commit of its own, announced to the other person the same day.
 
 Six interfaces: the Google Cloud names, the vocabulary, the alert, the documents, the metrics
@@ -43,7 +43,7 @@ For working apart, B uses `fixtures/`; A points the webhook at a request catcher
 
 ## 1. Names (the vocabulary both halves use)
 
-Services of the fake company ("Kirana Cart", a small online shop):
+Services of the fake company ("TinkerCart", a small online shop):
 
 | `service` label | What it is |
 |---|---|
@@ -147,7 +147,7 @@ writes in Markdown under `world/corpus/src/` and a build script converts to HTML
 **Metadata:** one line per document in `metadata.jsonl`, in Gemini Enterprise's own format:
 
 ```json
-{"id":"inc-2026-014","structData":{"doc_type":"incident","service":"order-workers","title":"Checkout timeouts from stalled order workers","date":"2026-08-14","severity":"page","status":"resolved","symptoms":["checkout timeouts","queue depth rising"],"owner":"priya","url":"https://wiki.kiranacart.example/incidents/inc-2026-014"},"content":{"mimeType":"text/html","uri":"gs://<bucket>/corpus/incidents/inc-2026-014.html"}}
+{"id":"inc-2026-014","structData":{"doc_type":"incident","service":"order-workers","title":"Checkout timeouts from stalled order workers","date":"2026-08-14","severity":"page","status":"resolved","symptoms":["checkout timeouts","queue depth rising"],"owner":"priya","url":"https://wiki.tinkercart.example/incidents/inc-2026-014"},"content":{"mimeType":"text/html","uri":"gs://<bucket>/corpus/incidents/inc-2026-014.html"}}
 ```
 
 `structData` fields (all strings unless noted):
@@ -253,3 +253,4 @@ Fault names (fixed): `workers-stall`, `bad-deploy`, `db-pool-exhausted`, `paymen
   its order and a timed-out order leaves the queue; error-rate rule excludes `504`; incidents
   not filtered by service; symptoms repeated in incident text; Earshot reads `metadata.jsonl`
   for the id list; fixtures marked as unverified.
+- 0.3 — the fake company is renamed TinkerCart (wiki links use `wiki.tinkercart.example`); "Kirana Cart" was too close to KiranaKart, a real company.
