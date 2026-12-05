@@ -14,7 +14,8 @@ import type { Incident, IncidentStore } from "./intake/store.ts";
 import { formatValue, SIGNALS } from "./evidence/signals.ts";
 import { sayable, sayAlertName, sayFor, sayService, saySignal } from "./voice/audio.ts";
 import type { Turn } from "./voice/live.ts";
-import { buildReport, buildTranscript } from "./report.ts";
+import { createPostmortem, type Postmortem } from "./agent/postmortem.ts";
+import { buildPostmortem, buildTranscript } from "./report.ts";
 
 export interface Delivery {
   /** Posts a new message and returns its id. */
@@ -32,6 +33,8 @@ export interface PipelineDeps {
   now?: () => Date;
   /** Gemini Enterprise: past incidents and runbooks. Without it, briefings stay evidence-only. */
   agent?: BriefingAgent;
+  /** The postmortem draft after resolve. Without it, the deterministic parts are posted and follow-ups say why they are missing. */
+  postmortem?: Postmortem;
 }
 
 export interface AskContext {
@@ -78,17 +81,20 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
     log("briefing updated", { incidentId: incident.id, status: incident.status });
   }
 
-  /** After an incident resolves: the report and the whole conversation, in a thread under its briefing. */
+  /** After an incident resolves: the draft postmortem and the whole conversation, in a thread under its briefing. */
   async function report(incident: Incident): Promise<void> {
     if (!incident.discordMessageId) return;
     const json = store.getBriefing(incident.id);
+    const briefing = json ? (JSON.parse(json) as Briefing) : null;
     const turns = store.turns(incident.id);
-    const name = `Report · #${incident.id} ${incident.alertname} on ${incident.service}`.slice(0, 100);
-    await delivery.postInThread(incident.discordMessageId, name, [
-      buildReport(incident, json ? (JSON.parse(json) as Briefing) : null, turns),
-      ...buildTranscript(turns),
-    ]);
-    log("incident report posted", { incidentId: incident.id, turns: turns.length });
+    const name = `DRAFT postmortem · #${incident.id} ${incident.alertname} on ${incident.service}`.slice(0, 100);
+    // build() does not throw (a model failure becomes a note in the draft); the catch is for anything unforeseen.
+    const draft = await (deps.postmortem ?? createPostmortem({ log })).build({ incident, briefing, turns }).catch((err) => {
+      log("postmortem build failed, posting the deterministic draft", { incidentId: incident.id, error: err instanceof Error ? err.message : String(err) });
+      return createPostmortem({ log }).build({ incident, briefing, turns });
+    });
+    await delivery.postInThread(incident.discordMessageId, name, [...buildPostmortem(incident, draft, turns), ...buildTranscript(turns)]);
+    log("draft postmortem posted", { incidentId: incident.id, turns: turns.length, followUps: draft.followUps.length, staleRunbooks: draft.stale.length });
   }
 
   async function brief(incident: Incident): Promise<void> {

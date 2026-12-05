@@ -15,6 +15,8 @@ export interface CorpusDoc {
   status?: string;
   version?: number;
   runbookId?: string;
+  /** Who looks after the document (structData.owner), as recorded; a name, e.g. "arjun". */
+  owner?: string;
 }
 
 export type CorpusIndex = Map<string, CorpusDoc>;
@@ -36,6 +38,7 @@ export function parseMetadata(jsonl: string): CorpusIndex {
       ...(s.status !== undefined ? { status: String(s.status) } : {}),
       ...(s.version !== undefined ? { version: Number(s.version) } : {}),
       ...(s.runbook_id !== undefined ? { runbookId: String(s.runbook_id) } : {}),
+      ...(typeof s.owner === "string" && s.owner.trim() ? { owner: s.owner.trim() } : {}),
     });
   }
   return index;

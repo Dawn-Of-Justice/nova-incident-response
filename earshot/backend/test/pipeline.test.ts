@@ -213,9 +213,11 @@ test("when an incident resolves, its report and whole conversation go in a threa
   assert.equal(delivery.threads.length, 1);
   const thread = delivery.threads[0]!;
   assert.equal(thread.under, "msg-1", "under this incident's own briefing");
-  assert.equal(thread.name, "Report · #1 CheckoutTimeoutsHigh on checkout-api");
+  assert.equal(thread.name, "DRAFT postmortem · #1 CheckoutTimeoutsHigh on checkout-api");
   const [report, ...transcript] = thread.messages;
-  assert.match((report as MessageJson).embeds[0]!.title, /^Incident report · #1/);
+  assert.match((report as MessageJson).embeds[0]!.title, /^DRAFT postmortem · #1/);
+  const followUps = (report as MessageJson).embeds[0]!.fields.find((f) => f.name === "Suggested follow-ups")!.value;
+  assert.match(followUps, /Follow-ups not drafted: no model is configured/);
   assert.match(String(transcript[0]), /Heard:\*\* “Earshot, status\?”[\s\S]*Asked \(typed\):\*\* “rollback\?”/);
   assert.equal(store.turns(1).length, 2);
 });
