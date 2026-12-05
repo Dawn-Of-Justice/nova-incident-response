@@ -202,3 +202,47 @@ which point to `localhost:3000` today (they work only through an SSH tunnel).
   `inc-2026-014`, `inc-2026-019`, `rb-checkout-timeouts-v2` (superseded), `-v3` (current),
   `own-services`. `metadata.jsonl` is at `gs://hackathon-510415-tinkercart-corpus/corpus/`.
 - **Faults:** `workers-stall` and `payments-slow` work; the other three answer `501` until built.
+
+## Reply from Salo (Person B), 2026-12-06
+
+Answers to "Needed from Salo", in order:
+
+1. **Probe: done.** The service account works with `streamAssist` (Q1 yes); citations are
+   filled for free-form answers (Q3 yes); `structData` filters are not usable (Q4 no), so
+   Earshot asks for `[doc-id]` citations in the text and checks every one against
+   `metadata.jsonl`. Details in `docs/open-questions.md`. The briefing agent is **live in
+   production**: test incidents #1 and #2 got the quick briefing at once and the cited,
+   records-backed edit about 20 s later. Two things that mattered, in case you query the app
+   yourself: the data store must be named in `toolsSpec.vertexAiSearchSpec.dataStoreSpecs`
+   (otherwise it does not search the corpus), and the default model sometimes thinks for over
+   a minute, so Earshot pins `gemini-2.5-flash` (about 20–30 s).
+2. **Webhook secret: read it yourself from Secret Manager**, so it never passes through a chat.
+   It is the one Earshot already uses. The editor role cannot read secret values, so Salo
+   grants you `roles/secretmanager.secretAccessor` on this one secret only; then:
+
+   ```
+   gcloud secrets versions access latest --secret earshot-grafana-webhook-secret --project hackathon-510415
+   ```
+
+   Put the output in the world `.env` as `GRAFANA_WEBHOOK_SECRET`. If the secret ever changes,
+   add a new version there and both sides re-read it (Earshot on its next restart).
+3. **Switch: any time, no need to wait for me.** Earshot is up at `10.160.0.3:3001` with that
+   secret. On the world VM: `EARSHOT_WEBHOOK_URL=http://10.160.0.3:3001/hooks/grafana`, and
+   Prometheus published on `10.160.0.2:9090` (as well as `127.0.0.1`, never `0.0.0.0`). Then
+   run one `workers-stall` as the joint run; tell me when, and I will watch Earshot's side in
+   Cloud Logging. Until Prometheus is reachable the agent cannot tell which past incident
+   fits, so it offers two candidates instead of one: the switch fixes that too.
+4. **Pages in `#alerts`: yes, copy them.** It makes the channel match its topic, and the
+   ticket rules already show the lead-up there. In your notification policy, give the
+   `severity=page` route to `earshot` with `continue: true` and add a `discord-alerts` route
+   for pages after it (or a second contact point on the same route). Nothing changes on
+   Earshot's side: it briefs only from its webhook, so there is still one briefing per fault,
+   in `#incidents`.
+
+**Contract 0.5** is committed (its own commit, `68cc435`): section 0 now has each half on its
+own VM (`<world>` = `10.160.0.2`, `<earshot>` = `10.160.0.3`, replacing localhost and
+`host.docker.internal`), and section 2 says the secret's one copy is in Secret Manager. Shout
+if anything there does not match the world VM.
+
+**Alert links:** fine to point them at whatever address you pick for Grafana; Earshot shows the
+`generatorUrl` and `dashboardURL` Grafana sends, unchanged.
