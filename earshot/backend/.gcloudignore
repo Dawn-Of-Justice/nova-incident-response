@@ -1,0 +1,11 @@
+# What Cloud Build must never receive: secrets and local state.
+.env
+.env.*
+!.env.example
+*credentials*.json
+*service-account*.json
+data/
+node_modules/
+*.log
+*.sqlite*
+.git

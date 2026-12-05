@@ -1,5 +1,10 @@
 # Earshot backend
 
+**Production:** runs on the VM `earshot` in `hackathon-510415` (`asia-south1-a`, internal IP
+`10.160.0.3`). Ship code with `deploy/deploy.sh release`; see [deploy/README.md](deploy/README.md).
+Only one Earshot may be online on the bot token: stop the VM before running against the real
+Discord server from a laptop.
+
 Node 24+ and TypeScript, run directly by Node (no build step). SQLite through Node's built-in
 `node:sqlite`. Brief: [../../docs/person-b-earshot.md](../../docs/person-b-earshot.md).
 

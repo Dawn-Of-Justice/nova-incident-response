@@ -2,6 +2,7 @@
 // Without Discord settings it still runs, and prints the briefings it would post.
 
 import { loadConfig } from "./config.ts";
+import { resolveSecrets } from "./secrets.ts";
 import { DiscordBot, type VoiceProviders } from "./discord/bot.ts";
 import { createPrometheusClient } from "./evidence/prometheus.ts";
 import { createEarshotServer } from "./http/server.ts";
@@ -10,9 +11,17 @@ import { createPipeline, logDelivery } from "./pipeline.ts";
 import { createGoogleSpeech, DEFAULT_PHRASES } from "./voice/google.ts";
 import { speechConfigFrom } from "./voice/settings.ts";
 
+// One JSON object per line: Cloud Logging reads `severity` and `message` from it.
 function log(message: string, fields: Record<string, unknown> = {}): void {
-  console.log(JSON.stringify({ at: new Date().toISOString(), message, ...fields }));
+  const severity = /\b(failed|error|could not|giving up|lost)\b/i.test(message) ? "ERROR" : "INFO";
+  console.log(JSON.stringify({ severity, at: new Date().toISOString(), message, ...fields }));
 }
+
+process.on("unhandledRejection", (err) => log("unhandled error", { error: err instanceof Error ? err.stack : String(err) }));
+
+// sm://name values become the secrets they name (production); plain values are left alone.
+const fromSecretManager = await resolveSecrets(process.env);
+if (fromSecretManager.length) log("secrets read from Secret Manager", { keys: fromSecretManager });
 
 const config = loadConfig();
 const store = new IncidentStore(config.dbPath);

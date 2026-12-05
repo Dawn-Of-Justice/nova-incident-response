@@ -1,0 +1,13 @@
+# Never send secrets or local state into the image build.
+.env
+.env.*
+!.env.example
+*credentials*.json
+*service-account*.json
+data/
+node_modules/
+test/
+scripts/
+deploy/
+*.log
+*.sqlite*
