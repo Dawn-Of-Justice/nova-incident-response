@@ -70,7 +70,18 @@ export function createEarshotServer(deps: ServerDeps): Server {
       raw = await readRawBody(req);
     } catch (err) {
       if (err instanceof TooLarge) {
-        res.setHeader("connection", "close");
+        // Read and discard the rest first: answering mid-upload can reset the client's connection.
+        await new Promise<void>((resolve) => {
+          if (req.readableEnded) return resolve();
+          const timer = setTimeout(resolve, 5000);
+          const done = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          req.on("end", done);
+          req.on("close", done);
+          req.resume();
+        });
         return send(res, 413, { error: "body too large" });
       }
       throw err;

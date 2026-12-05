@@ -1,5 +1,10 @@
 # Earshot backend
 
+**Production:** runs on the VM `earshot` in `hackathon-510415` (`asia-south1-a`, internal IP
+`10.160.0.3`). Ship code with `deploy/deploy.sh release`; see [deploy/README.md](deploy/README.md).
+Only one Earshot may be online on the bot token: stop the VM before running against the real
+Discord server from a laptop.
+
 Node 24+ and TypeScript, run directly by Node (no build step). SQLite through Node's built-in
 `node:sqlite`. Brief: [../../docs/person-b-earshot.md](../../docs/person-b-earshot.md).
 
@@ -32,6 +37,39 @@ npm run send -- alert-resolved.json --now      # the briefing turns green: resol
 
 In the channel, allowlisted members can use `/ask <question>` or reply to a briefing.
 Without Discord values, Earshot prints the briefing instead of posting it.
+
+## Talk to Earshot (always on, Gemini Live)
+
+Voice is on when `GCP_PROJECT_ID` is set and you're signed in as `earshot-server`
+(`gcloud auth application-default login --impersonate-service-account ...`).
+`VOICE_MODE=live` (the default):
+
+- Join the incident voice channel: Earshot joins too, posts that it is listening, and says hello.
+- Say "Earshot, ..." and ask. Gemini Live hears you, calls Earshot's `get_incident_status`
+  tool for the facts, and answers out loud in a sentence or three. Talk among yourselves and
+  it stays quiet (proactive audio).
+- Talk over it and it stops (barge-in). Each exchange is posted in the channel with sources.
+- Only allowlisted members are listened to. Earshot leaves when the last of them leaves.
+
+`npm run probe-live` checks a Live session end to end with a synthetic question.
+
+## Ask out loud with `/listen` (fallback, `VOICE_MODE=push`)
+
+1. Join the incident voice channel and unmute.
+2. Run `/listen` in the incident text channel; wait for "Listening".
+3. Ask your question, then stop talking. About a second of silence ends it.
+4. The answer is posted with sources, then spoken. A new `/listen` cuts the answer off.
+
+Checks that need no human voice:
+
+```
+npm run probe-speech   # Google text-to-speech -> speech-to-text round trip
+npm run voice-check    # bot joins the voice channel, says one sentence, leaves
+```
+
+If `/listen` fails, the log says where: "no speech heard" (muted, or no audio reached
+Earshot), "could not decode the incoming audio", or an empty transcript ("couldn't make
+that out").
 
 ## Check
 
@@ -69,6 +107,13 @@ src/
   discord/format.ts    briefing -> Discord embed (pure, tested)
   discord/bot.ts       posts, edits, /ask, replies, first-responder tracking
   pipeline.ts          intake -> evidence -> briefing -> delivery; follow-ups
+  voice/google.ts      Speech-to-Text chirp_3 and Text-to-Speech, behind two interfaces
+  voice/session.ts     joins the voice channel, records one speaker, plays answers
+  voice/conversation.ts  one spoken question: join, listen, transcribe, answer, speak
+  voice/audio.ts       48 kHz stereo -> 16 kHz mono; names said the way people say them
+  voice/live.ts        Gemini Live session: tool, barge-in, transcripts, resumption
+  voice/pcm.ts         mixer for allowlisted speakers; 24 kHz -> 48 kHz stereo for Discord
+  voice/room.ts        always-on voice channel: auto-join, listen, play, leave
 scripts/
   send-fixture.ts      sign a fixture like Grafana and post it
   probe-stream-assist.ts
@@ -76,4 +121,4 @@ test/
 ```
 
 Still to come (brief, milestone 1): the briefing agent on Gemini Enterprise (`src/agent/`,
-needs the corpus data store) and voice (`src/voice/`).
+needs the corpus data store).

@@ -29,7 +29,7 @@ function fixtureIncident() {
   return { incident: result.incident, alerts: store.alerts(result.incident.id) };
 }
 
-const ALERT_START_S = Date.parse("2026-12-04T20:44:00Z") / 1000;
+const ALERT_START_S = Date.parse("2026-12-05T17:22:40Z") / 1000;
 const NOW_MS = (ALERT_START_S + 120) * 1000; // two minutes after the alert
 
 test("workers-stall: jobs processed is the first signal, payments are steady", async () => {
@@ -39,21 +39,21 @@ test("workers-stall: jobs processed is the first signal, payments are steady", a
 
   assert.equal(
     e.alert.text,
-    "CheckoutTimeoutsHigh on checkout-api: Checkout p95 latency above 2s for 3m. 95th percentile of http_request_duration_seconds on checkout-api is above 2 seconds. Firing since 20:44 UTC.",
+    "CheckoutTimeoutsHigh on checkout-api: Checkout p95 latency above 2s for 3m. 95th percentile of http_request_duration_seconds on checkout-api POST /orders is above 2 seconds. Customers are waiting on payment confirmation; at 10 seconds checkout gives up with a 504. Firing since 17:22 UTC.",
   );
-  assert.equal(e.alert.link, "http://localhost:3000/alerting/grafana/checkout-timeouts/view");
+  assert.equal(e.alert.link, "http://localhost:3000/alerting/grafana/checkout-timeouts/view?orgId=1");
   assert.deepEqual(e.window, { startS: ALERT_START_S - 1800, endS: ALERT_START_S + 120, stepS: 15 });
 
   const byId = Object.fromEntries(e.signals.map((s) => [s.id, s]));
   assert.equal(e.signals[0]!.id, "jobs_processed");
   assert.equal(e.signals[0]!.tag, "[Signal 1]");
-  assert.equal(byId.jobs_processed!.text, "Jobs processed by order workers fell from 5 jobs/s to zero at 20:39 UTC and has stayed there.");
+  assert.equal(byId.jobs_processed!.text, "Jobs processed by order workers fell from 5 jobs/s to zero at 17:17 UTC and has stayed there.");
   assert.equal(byId.payments_p95!.summary.status, "steady");
   assert.equal(byId.db_pool!.summary.status, "steady");
   assert.equal(byId.checkout_p95!.summary.direction, "up");
   assert.equal(byId.queue_depth!.summary.direction, "up");
   // Workers stop and checkout times out 30 s later: too close to call an order.
-  assert.match(e.sequence!, /^All moved within a minute of each other: jobs processed by order workers \[Signal 1\], .* and .* together at 20:39 UTC\.$/);
+  assert.match(e.sequence!, /^All moved within a minute of each other: jobs processed by order workers \[Signal 1\], .* and .* together at 17:17 UTC\.$/);
 });
 
 test("payments-slow: payments and workers move first together; checkout follows later", async () => {
@@ -61,8 +61,8 @@ test("payments-slow: payments and workers move first together; checkout follows 
   const e = await gatherEvidence({ incident, alerts, prometheus: createPrometheusClient(await fake(paymentsSlow(ALERT_START_S))), nowMs: NOW_MS });
   const [first, ...rest] = e.sequence!.replace(/^First to move: /, "").split("; then ");
   assert.match(first!, /payments p95 latency/);
-  assert.match(first!, /together at 20:37 UTC/);
-  assert.match(rest.join(" "), /checkout p95 latency \[Signal \d\].* 20:39 UTC/);
+  assert.match(first!, /together at 17:15 UTC/);
+  assert.match(rest.join(" "), /checkout p95 latency \[Signal \d\].* 17:17 UTC/);
 });
 
 test("a peak is mentioned only when the value has really come down from it", async () => {
@@ -140,12 +140,12 @@ test("the client drops NaN points and refuses non-matrix answers", async () => {
 
 test("a resolved incident's window stops five minutes after it resolved", async () => {
   const { incident, alerts } = fixtureIncident();
-  const resolved = { ...incident, status: "resolved" as const, resolvedAt: "2026-12-04T21:11:00.000Z" };
+  const resolved = { ...incident, status: "resolved" as const, resolvedAt: "2026-12-05T17:24:10.000Z" };
   const e = await gatherEvidence({
     incident: resolved,
     alerts,
     prometheus: createPrometheusClient(await fake(workersStall(ALERT_START_S))),
-    nowMs: Date.parse("2026-12-05T09:00:00Z"),
+    nowMs: Date.parse("2026-12-06T09:00:00Z"),
   });
-  assert.equal(e.window.endS, Date.parse("2026-12-04T21:16:00Z") / 1000);
+  assert.equal(e.window.endS, Date.parse("2026-12-05T17:29:10Z") / 1000);
 });
