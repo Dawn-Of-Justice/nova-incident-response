@@ -103,12 +103,12 @@ test("follow-ups tied to timeline lines are kept; unsupported ones are dropped",
     draft.followUps.map((f) => f.line),
     [5, 6],
   );
-  assert.equal(draft.dropped, 6);
+  assert.equal(draft.dropped, 5, "the duplicate is left out, not counted as unsupported");
   assert.equal(draft.followUpsNote, null);
   assert.match(model.prompts[0]!, /Timeline:\n1\. .*Alert fired.*\(source: \[Alert\]\)/);
   assert.match(model.prompts[0]!, /Briefing posted at the start:/);
   const text = JSON.stringify(buildPostmortem(incident, draft, turns));
-  assert.match(text, /6 drafted suggestions were dropped/);
+  assert.match(text, /5 drafted suggestions were dropped/);
 });
 
 test("a model that fails, times out or answers nonsense never loses the report", async () => {
@@ -169,6 +169,7 @@ test("a responder's words that may contradict the current runbook flag it, but o
       { runbook_doc_id: "rb-checkout-timeouts-v3", timeline_line: 5 }, // a spoken turn, a cited runbook
       { runbook_doc_id: "rb-checkout-timeouts-v3", timeline_line: 1 }, // the alert is not a responder
       { runbook_doc_id: "rb-other-v1", timeline_line: 5 }, // not cited by the briefing
+      { runbook_doc_id: "rb-checkout-timeouts-v2", timeline_line: 5 }, // cited, but superseded: nothing to contradict
     ],
   });
   const noConflict: Briefing = { ...full, sections: { ...full.sections, "What helped then": ["Restarting the order workers restored service. [inc-2026-014]"] } };
@@ -176,7 +177,7 @@ test("a responder's words that may contradict the current runbook flag it, but o
   assert.deepEqual(draft.stale.map((s) => s.docId), ["rb-checkout-timeouts-v3"]);
   assert.match(draft.stale[0]!.reason, /timeline line 5, voice transcript 17:25 UTC.*restart the workers now.*needs the owner's review/);
   assert.equal(draft.stale[0]!.owner, "arjun");
-  assert.equal(draft.dropped, 2);
+  assert.equal(draft.dropped, 0);
 });
 
 test("nothing stale says so", async () => {

@@ -8,6 +8,7 @@ import { createPrometheusClient } from "../src/evidence/prometheus.ts";
 import { parseGrafanaPayload } from "../src/intake/grafana.ts";
 import { applyPayload, type IntakeResult } from "../src/intake/intake.ts";
 import { IncidentStore } from "../src/intake/store.ts";
+import { createPostmortem, type Postmortem } from "../src/agent/postmortem.ts";
 import { createPipeline, type Delivery } from "../src/pipeline.ts";
 import { createFakePrometheus, workersStall } from "../scripts/fake-prometheus.ts";
 import { fixtureJson } from "./helpers.ts";
@@ -41,7 +42,7 @@ class FakeDelivery implements Delivery {
   }
 }
 
-async function setup(prometheusUrl?: string) {
+async function setup(prometheusUrl?: string, postmortem?: Postmortem) {
   const store = new IncidentStore(":memory:");
   const delivery = new FakeDelivery();
   const logs: string[] = [];
@@ -52,6 +53,7 @@ async function setup(prometheusUrl?: string) {
     delivery,
     log: (m) => logs.push(m),
     now: () => new Date(clock.t),
+    ...(postmortem ? { postmortem } : {}),
   });
   const receive = (name: string): IntakeResult =>
     applyPayload(store, parseGrafanaPayload(fixtureJson(name)), new Date(clock.t));
@@ -220,6 +222,51 @@ test("when an incident resolves, its report and whole conversation go in a threa
   assert.match(followUps, /Follow-ups not drafted: no model is configured/);
   assert.match(String(transcript[0]), /Heard:\*\* “Earshot, status\?”[\s\S]*Asked \(typed\):\*\* “rollback\?”/);
   assert.equal(store.turns(1).length, 2);
+});
+
+async function resolvedWithConversation(postmortem: Postmortem) {
+  const t = await setup(undefined, postmortem);
+  await t.pipeline.onIntake(t.receive("alert-firing.json"));
+  t.clock.t += 30_000;
+  t.pipeline.recordVoiceTurn({ heard: "Earshot, status?", said: "Workers stopped.", sources: ["[Signal 1]"], interrupted: false });
+  t.clock.t += 30_000;
+  await t.pipeline.ask("rollback?", "u1");
+  await t.pipeline.onIntake(t.receive("alert-resolved.json"));
+  return t;
+}
+
+function assertDraftPosted(delivery: FakeDelivery, followUpsNote: RegExp) {
+  assert.equal(delivery.threads.length, 1, "the report is posted even though the model failed");
+  const messages = delivery.threads[0]!.messages.filter((m): m is MessageJson => typeof m !== "string");
+  const embeds = messages.flatMap((m) => m.embeds);
+  assert.match(embeds[0]!.title, /^DRAFT postmortem · #1 /);
+  assert.match(embeds[0]!.fields.find((f) => f.name === "Suggested follow-ups")!.value, followUpsNote);
+  const timeline = embeds.find((e) => e.title.startsWith("Timeline"))!.description;
+  assert.match(timeline, /Alert fired: CheckoutTimeoutsHigh on checkout-api · \[Alert\]/);
+  assert.match(timeline, /Asked aloud: “Earshot, status\?”.*· voice transcript \d\d:\d\d UTC \[Signal 1\]/);
+  assert.match(timeline, /Asked in the channel: “rollback\?” · typed question \d\d:\d\d UTC/);
+  assert.match(timeline, /Resolved, .* · \[Alert\]/);
+}
+
+test("if the follow-up model fails, the draft postmortem is still posted with its cited timeline", async () => {
+  const model = {
+    generate: async (): Promise<string> => {
+      throw new Error("503 model overloaded");
+    },
+  };
+  const { delivery } = await resolvedWithConversation(createPostmortem({ model }));
+  assertDraftPosted(delivery, /Follow-ups not drafted: 503 model overloaded/);
+});
+
+test("if building the postmortem itself fails, the deterministic draft is posted instead", async () => {
+  const broken: Postmortem = {
+    build: async () => {
+      throw new Error("boom");
+    },
+  };
+  const { delivery, logs } = await resolvedWithConversation(broken);
+  assertDraftPosted(delivery, /Follow-ups not drafted: no model is configured/);
+  assert.ok(logs.includes("postmortem build failed, posting the deterministic draft"));
 });
 
 test("Gemini's tool calls are not counted as questions until the exchange reaches the room", async () => {

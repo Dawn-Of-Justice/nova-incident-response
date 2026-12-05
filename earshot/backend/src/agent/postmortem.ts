@@ -11,8 +11,11 @@
 // 3. Failure: if the model is off, slow or wrong, everything in (1) is still posted, with
 //    "Follow-ups not drafted: <reason>". The report is never lost to a model failure.
 //
-// Model choice: one direct gemini-2.5-flash call through Vertex (@google/genai, as the voice
-// code builds its client), not Gemini Enterprise streamAssist. streamAssist searches the corpus
+// Model choice: one direct flash-class call through Vertex (@google/genai, as the voice code
+// builds its client), not Gemini Enterprise streamAssist. The brief named gemini-2.5-flash, but
+// a live probe (2026-12-06) got 404 for it in us-central1 and global on project hackathon-510415
+// (also 2.5-flash-lite, 2.0-flash, 3-flash, 3.1-flash); gemini-3.5-flash on global answered in
+// about 14 s, so that is the default. POSTMORTEM_MODEL and POSTMORTEM_LOCATION override it. streamAssist searches the corpus
 // and takes about 30 s; here retrieval is a liability (it is how an invented cause or a
 // document nobody cited would get in), the input is small and fully given, and a closed-book
 // call with a JSON answer is faster, cheaper and easier to validate.
@@ -24,6 +27,8 @@ import { hhmm } from "../evidence/summarise.ts";
 import type { Incident, StoredTurn } from "../intake/store.ts";
 
 export const FOLLOW_UP_TIMEOUT_MS = 30_000;
+export const DEFAULT_MODEL = "gemini-3.5-flash";
+export const DEFAULT_LOCATION = "global";
 const MAX_FOLLOW_UPS = 5;
 const MAX_FOLLOW_UP_CHARS = 160;
 const DOC_ID = /\b((?:inc|rb|own|dep)-[a-z0-9]+(?:-[a-z0-9]+)*)\b/g;
@@ -272,10 +277,12 @@ export function checkAnswer(raw: string, timeline: TimelineEntry[], briefing: Br
       [...text.matchAll(DOC_ID)].every((m) => knownIds.has(m[1]!)) &&
       (text.match(TAG) ?? []).every((t) => knownTags.has(t)) &&
       [...numbersIn(text)].every((n) => knownNumbers.has(n));
-    if (!ok || seen.has(text.toLowerCase()) || followUps.length >= MAX_FOLLOW_UPS) {
-      dropped++;
+    if (!ok) {
+      dropped++; // counted: the draft says how many suggestions the records did not support
       continue;
     }
+    // Repeats and anything past the cap are quietly left out: they are not "unsupported".
+    if (seen.has(text.toLowerCase()) || followUps.length >= MAX_FOLLOW_UPS) continue;
     seen.add(text.toLowerCase());
     followUps.push({ text, line });
   }
@@ -289,8 +296,6 @@ export function checkAnswer(raw: string, timeline: TimelineEntry[], briefing: Br
     // Only a responder's own words can contradict a runbook, and only one the briefing cited.
     if (docId && Number.isInteger(line) && timeline[line - 1]?.kind === "turn" && briefing && citedDocIds(briefing).includes(docId)) {
       contradictions.push({ docId, line });
-    } else {
-      dropped++;
     }
   }
   return { followUps, contradictions, dropped };
@@ -301,7 +306,8 @@ function contradictionFlags(found: { docId: string; line: number }[], timeline: 
   for (const { docId, line } of found) {
     const doc: CorpusDoc | undefined = index.get(docId);
     const entry = timeline[line - 1];
-    if (doc?.docType !== "runbook" || !entry || out.has(docId)) continue;
+    // Only the current version can be contradicted: a superseded one is already known to be out of date.
+    if (doc?.docType !== "runbook" || doc.status !== "current" || !entry || out.has(docId)) continue;
     out.set(docId, {
       docId,
       title: doc.title,
@@ -335,7 +341,14 @@ async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSignal) => P
   }
 }
 
-const reasonOf = (err: unknown) => clip(oneLine(err instanceof Error ? err.message : String(err)), 160);
+/** A short reason for the draft: Google's JSON error bodies are reduced to their message. */
+function reasonOf(err: unknown): string {
+  let message = err instanceof Error ? err.message : String(err);
+  try {
+    message = (JSON.parse(message) as { error?: { message?: string } }).error?.message ?? message;
+  } catch {}
+  return clip(oneLine(message), 160);
+}
 
 export function createPostmortem(deps: PostmortemDeps = {}): Postmortem {
   const log = deps.log ?? (() => {});
@@ -356,37 +369,44 @@ export function createPostmortem(deps: PostmortemDeps = {}): Postmortem {
         dropped: 0,
       };
 
-      let index: CorpusIndex | null = null;
-      if (deps.corpus) {
-        try {
-          index = await deps.corpus.index();
-        } catch (err) {
-          draft.staleNote = `Runbook status and owners could not be checked: ${reasonOf(err)}`;
-        }
-      } else if (briefing?.sections["What helped then"]?.some((l) => l.startsWith("Conflict:"))) {
-        draft.staleNote = "Runbook status and owners could not be checked: the corpus is not configured.";
-      }
-      if (index) draft.stale = staleFromConflicts(briefing, index);
+      // The corpus index and the model are independent: ask both at once, so a slow resolve
+      // costs the longer of the two, not the sum.
+      const indexing = deps.corpus
+        ? deps.corpus.index().then(
+            (index) => ({ index }),
+            (err: unknown) => ({ error: reasonOf(err) }),
+          )
+        : null;
 
+      let answer: ModelAnswer | null = null;
       if (!deps.model) {
         draft.followUpsNote = "Follow-ups not drafted: no model is configured.";
-        return draft;
+      } else {
+        try {
+          const started = Date.now();
+          const raw = await withTimeout(timeoutMs, (signal) => deps.model!.generate(SYSTEM, buildPrompt(incident, timeline, briefing), signal));
+          answer = checkAnswer(raw, timeline, briefing);
+          draft.followUps = answer.followUps;
+          draft.dropped = answer.dropped;
+          log("postmortem: follow-ups drafted", { ms: Date.now() - started, kept: answer.followUps.length, dropped: answer.dropped });
+        } catch (err) {
+          draft.followUpsNote = `Follow-ups not drafted: ${reasonOf(err)}`;
+          log("postmortem: follow-ups not drafted", { incidentId: incident.id, error: reasonOf(err) });
+        }
       }
-      try {
-        const started = Date.now();
-        const raw = await withTimeout(timeoutMs, (signal) => deps.model!.generate(SYSTEM, buildPrompt(incident, timeline, briefing), signal));
-        const answer = checkAnswer(raw, timeline, briefing);
-        draft.followUps = answer.followUps;
-        draft.dropped = answer.dropped;
-        if (index) {
-          for (const flag of contradictionFlags(answer.contradictions, timeline, index)) {
+
+      const looked = indexing ? await indexing : null;
+      if (looked && "index" in looked) {
+        draft.stale = staleFromConflicts(briefing, looked.index);
+        if (answer) {
+          for (const flag of contradictionFlags(answer.contradictions, timeline, looked.index)) {
             if (!draft.stale.some((s) => s.docId === flag.docId)) draft.stale.push(flag);
           }
         }
-        log("postmortem: follow-ups drafted", { ms: Date.now() - started, kept: answer.followUps.length, dropped: answer.dropped });
-      } catch (err) {
-        draft.followUpsNote = `Follow-ups not drafted: ${reasonOf(err)}`;
-        log("postmortem: follow-ups not drafted", { incidentId: incident.id, error: reasonOf(err) });
+      } else if (looked) {
+        draft.staleNote = `Runbook status and owners could not be checked: ${looked.error}`;
+      } else if (briefing?.sections["What helped then"]?.some((l) => l.startsWith("Conflict:"))) {
+        draft.staleNote = "Runbook status and owners could not be checked: the corpus is not configured.";
       }
       return draft;
     },
@@ -400,7 +420,7 @@ export function createGeminiModel(settings: { project: string; location: string;
     async generate(system, prompt, signal) {
       client ??= new GoogleGenAI({ enterprise: true, project: settings.project, location: settings.location });
       const res = await client.models.generateContent({
-        model: settings.model ?? "gemini-2.5-flash",
+        model: settings.model ?? DEFAULT_MODEL,
         contents: prompt,
         config: { systemInstruction: system, temperature: 0, responseMimeType: "application/json", abortSignal: signal },
       });

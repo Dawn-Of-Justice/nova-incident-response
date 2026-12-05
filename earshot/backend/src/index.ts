@@ -11,7 +11,7 @@ import { createPipeline, logDelivery } from "./pipeline.ts";
 import { createAgent } from "./agent/agent.ts";
 import { createCorpus } from "./agent/corpus.ts";
 import { createEnterprise } from "./agent/enterprise.ts";
-import { createGeminiModel, createPostmortem } from "./agent/postmortem.ts";
+import { createGeminiModel, createPostmortem, DEFAULT_LOCATION, DEFAULT_MODEL } from "./agent/postmortem.ts";
 import { createGoogleSpeech, DEFAULT_PHRASES } from "./voice/google.ts";
 import { speechConfigFrom } from "./voice/settings.ts";
 
@@ -74,11 +74,11 @@ const agent =
     : undefined;
 log(agent ? "briefing agent on" : "briefing agent off: set GE_APP_ID, GE_DATA_STORE_ID, GCP_PROJECT_NUMBER and CORPUS_BUCKET");
 
-// The postmortem draft after resolve: follow-ups from gemini-2.5-flash on Vertex (needs the project id),
+// The postmortem draft after resolve: follow-ups from a flash model on Vertex (needs the project id),
 // runbook status and owners from the corpus index. Either missing is said in the draft, never fatal.
 const postmortem = createPostmortem({
   ...(env.GCP_PROJECT_ID
-    ? { model: createGeminiModel({ project: env.GCP_PROJECT_ID, location: env.POSTMORTEM_LOCATION || "us-central1", model: env.POSTMORTEM_MODEL || "gemini-2.5-flash" }) }
+    ? { model: createGeminiModel({ project: env.GCP_PROJECT_ID, location: env.POSTMORTEM_LOCATION || DEFAULT_LOCATION, model: env.POSTMORTEM_MODEL || DEFAULT_MODEL }) }
     : {}),
   ...(env.CORPUS_BUCKET ? { corpus: createCorpus(env.CORPUS_BUCKET) } : {}),
   log,
