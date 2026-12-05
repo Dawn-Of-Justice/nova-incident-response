@@ -46,7 +46,7 @@ function formatTurn(turn: Turn, incident: Incident | null): string {
 }
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
-type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn">;
+type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook">;
 
 const ASK = new SlashCommandBuilder()
   .setName("ask")
@@ -155,7 +155,15 @@ export class DiscordBot implements Delivery {
       createAgent: (events) =>
         new LiveAgent(
           live,
-          { ask: async (question) => (await this.handlers?.ask(question, "voice", { voice: true }))?.text ?? "There is no open incident right now." },
+          {
+            ask: async (question) => (await this.handlers?.ask(question, "voice", { voice: true }))?.text ?? "There is no open incident right now.",
+            runbook: async (action) => {
+              const r = await this.handlers?.runbook(action, "voice", { voice: true });
+              return r
+                ? { active: r.active, response: r.voice, ...(r.source ? { source: r.source } : {}) }
+                : { active: false, response: { walkthrough: "unavailable", note: "Earshot is starting up." } };
+            },
+          },
           events,
           this.log,
         ),

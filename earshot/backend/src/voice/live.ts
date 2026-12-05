@@ -10,6 +10,7 @@
 // the agent keeps Google's resumption handle and reconnects without losing the conversation.
 
 import { GoogleGenAI, Modality, type LiveConnectConfig, type LiveServerMessage } from "@google/genai";
+import { RUNBOOK_ACTIONS, WALKTHROUGH_IDLE_MS, type RunbookAction } from "../agent/runbook.ts";
 
 export interface LiveSessionLike {
   sendRealtimeInput(params: { audio?: { data: string; mimeType: string }; audioStreamEnd?: boolean }): void;
@@ -59,6 +60,8 @@ export interface LiveEvents {
 export interface LiveTools {
   /** The facts for a question, as tagged lines */
   ask(question: string): Promise<string>;
+  /** The runbook navigator: one step of the current runbook, and whether a walkthrough is still running */
+  runbook?(action: RunbookAction): Promise<{ active: boolean; response: Record<string, unknown>; source?: string }>;
 }
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
@@ -66,16 +69,22 @@ type Log = (message: string, fields?: Record<string, unknown>) => void;
 export const SYSTEM_INSTRUCTION = `You are Earshot, the incident assistant for TinkerCart's on-call engineers. You are in their voice call during an incident. The people in the call are engineers talking to each other, and sometimes to you.
 
 When to speak:
-- Speak only when someone addresses you (for example "Earshot, ...") or clearly asks you something about the incident. Otherwise stay silent. Never comment on their conversation.
+- Speak only when someone addresses you (for example "Earshot, ...") or clearly asks you something about the incident, or, during a runbook walkthrough, says next, repeat, back or done. Otherwise stay silent. Never comment on their conversation.
 - If someone talks while you are speaking, stop and listen.
 
 What to say:
 - For anything about the incident, call get_incident_status first, with the question, and answer only from what it returns.
 - Never guess a cause. Say what the evidence establishes and what is still open.
 - Name sources by kind ("the alert", "the metrics"). Never read out tags like [Signal 1]; the full answer with sources is posted in the channel.
-- Past incidents and runbooks are not connected yet. If asked, say so.
+- For what the runbook says to check first, get_incident_status has it. To go through the runbook step by step, use runbook_step (below).
 - Be brief and calm, like a colleague: one to three short sentences. Say service names the way people do ("checkout API").
-- Answer in the language you are spoken to in.`;
+- Answer in the language you are spoken to in.
+
+Runbook walkthrough (only when asked: "walk me through the runbook", "go through the steps"):
+- Call runbook_step with action "start". Never recite a runbook from memory, and never invent, reorder, merge or skip steps. If the tool says there is no current runbook or no walkthrough, say that in one sentence and stop.
+- Read the step_text the tool returns almost word for word, after "Step n of N". Say the section name when new_section is true. Add no commentary and no advice of your own. This is the one case where you may speak for longer than three sentences.
+- If needs_human_check is true, read the step, then say out loud that a person must check first (use human_check), and stop. Do not go on until they say "next".
+- Then wait. The person running the walkthrough says "next", "repeat", "back" or "done" without your name. When what they said is only one of those words, call runbook_step with action "next", "repeat", "back" or "done" and read what it returns ("done" ends the walkthrough: say one short sentence). Anything else they say is not for you: stay silent.`;
 
 const TOOLS: LiveConnectConfig["tools"] = [
   {
@@ -88,6 +97,16 @@ const TOOLS: LiveConnectConfig["tools"] = [
           type: "object",
           properties: { question: { type: "string", description: "The question being asked, in the asker's words" } },
           required: ["question"],
+        },
+      },
+      {
+        name: "runbook_step",
+        description:
+          "Walks the open incident's CURRENT runbook one step at a time. start: begin at step 1. next / repeat / back: move and read the step. done: end the walkthrough. Returns the step in sayable form, its number out of the total, and whether a person must check something before going on. Read it; never add steps.",
+        parametersJsonSchema: {
+          type: "object",
+          properties: { action: { type: "string", enum: [...RUNBOOK_ACTIONS], description: "start, next, repeat, back or done" } },
+          required: ["action"],
         },
       },
     ],
@@ -142,6 +161,31 @@ export function saysEarshot(text: string): boolean {
   return LATIN_NAME.test(t) || INDIC_NAME.test(t);
 }
 const FOLLOW_UP_MS = 20_000;
+
+/**
+ * The words that steer a runbook walkthrough, accepted without the name from the person who
+ * started it. The WHOLE utterance must be one of them (a filler or two before, "please" after):
+ * "next we should restart the workers" is a sentence, not a command. English only on purpose;
+ * in another language "Earshot, next" still works, because the name gate passes and the model
+ * maps the word to an action.
+ */
+const FILLER = "(?:(?:ok|okay|right|alright|yes|yeah|so|and|then|cool|great)\\s+){0,2}";
+const WALK_CONTROL = new RegExp(
+  `^${FILLER}(?:next(?:\\s+(?:step|one))?|go\\s+(?:on|ahead)|continue|repeat(?:\\s+(?:that|it|the\\s+step))?|(?:say|read)\\s+(?:that|it|the\\s+step)\\s+again|again|back|go\\s+back|previous(?:\\s+step)?|(?:i['’]?m\\s+|we['’]?re\\s+)?(?:done|finished)|that['’]?s\\s+(?:done|it)|stop(?:\\s+the\\s+(?:walkthrough|runbook))?)(?:\\s+(?:please|thanks|thank\\s+you))?$`,
+  "i",
+);
+
+/** Is this utterance, all of it, a walkthrough control word? */
+export function isWalkControl(heard: string): boolean {
+  const t = heard
+    .normalize("NFC")
+    .replace(/[​-‍﻿]/g, "")
+    .toLowerCase()
+    .replace(/[.,!?;:"]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t.length > 0 && t.length <= 40 && WALK_CONTROL.test(t);
+}
 /** How long to hold the start of a reply while waiting for the transcript of the question */
 const DECIDE_WAIT_MS = 800;
 
@@ -150,12 +194,14 @@ interface TurnState extends Turn {
   speaker: string | null;
   audio: boolean;
   tool: boolean;
+  /** Gemini already ended its turn after calling the tool (the answer comes in the next one) */
+  toolTurnEnded: boolean;
   gate: "undecided" | "allow" | "mute";
   held: Buffer[];
 }
 
 function newTurn(): TurnState {
-  return { heard: "", said: "", sources: [], interrupted: false, audio: false, tool: false, gate: "undecided", held: [], speaker: null };
+  return { heard: "", said: "", sources: [], interrupted: false, audio: false, tool: false, toolTurnEnded: false, gate: "undecided", held: [], speaker: null };
 }
 
 export class LiveAgent {
@@ -167,6 +213,10 @@ export class LiveAgent {
   private lastAnswerAt = -Infinity;
   private lastAnswerSpeaker: string | null = null;
   private currentSpeaker: string | null = null;
+  /** A runbook walkthrough in progress: who started it (null if unknown) and when it was last touched */
+  private walk: { owner: string | null; lastAt: number } | null = null;
+  /** A runbook_step call was refused: whatever Gemini says in reply to it is muted (until the next speech) */
+  private refusedTurn = false;
   private decideTimer: NodeJS.Timeout | null = null;
   private readonly settings: LiveSettings;
   private readonly tools: LiveTools;
@@ -239,6 +289,7 @@ export class LiveAgent {
 
   stop(): void {
     this.stopping = true;
+    this.walk = null;
     this.session?.close();
     this.session = null;
   }
@@ -264,10 +315,35 @@ export class LiveAgent {
     setTimeout(retry, 1000);
   }
 
+  /** Is a walkthrough running (not idle for 10 minutes)? Checked against the clock when asked: no timer. */
+  private walkLive(): boolean {
+    if (this.walk && this.now() - this.walk.lastAt >= WALKTHROUGH_IDLE_MS) this.walk = null;
+    return this.walk !== null;
+  }
+
+  /**
+   * The walkthrough's owner saying one control word, with no name. This is the only thing the
+   * walkthrough lets through beyond the ordinary rule: other talk from the owner still needs the
+   * name (or the 20 s follow-up window), and anyone else always needs the name. An owner we
+   * could not identify (no speaker known when it started) opens nothing: fail closed.
+   */
+  private ownerControl(): boolean {
+    return (
+      this.walkLive() &&
+      this.walk!.owner !== null &&
+      this.turn.speaker === this.walk!.owner &&
+      isWalkControl(this.turn.heard)
+    );
+  }
+
   /** Was Earshot spoken to: its name in what was heard, or a follow-up soon after an answer? */
   private addressed(): boolean {
     if (saysEarshot(this.turn.heard)) return true;
-    // A follow-up without the name counts only from the person Earshot just answered.
+    return this.ownerControl() || this.followUp();
+  }
+
+  /** A follow-up without the name counts only from the person Earshot just answered, soon after. */
+  private followUp(): boolean {
     const sameSpeaker = !this.turn.speaker || !this.lastAnswerSpeaker || this.turn.speaker === this.lastAnswerSpeaker;
     return sameSpeaker && this.now() - this.lastAnswerAt < FOLLOW_UP_MS;
   }
@@ -276,6 +352,11 @@ export class LiveAgent {
     if (this.decideTimer) clearTimeout(this.decideTimer);
     this.decideTimer = null;
     if (this.turn.gate !== "undecided") return;
+    if (this.refusedTurn) {
+      this.turn.gate = "mute";
+      this.turn.held = [];
+      return;
+    }
     // Nothing transcribed yet even after waiting: we cannot tell, so do not drop a real answer.
     this.turn.gate = !this.turn.heard.trim() || this.addressed() ? "allow" : "mute";
     if (this.turn.gate === "allow") for (const chunk of this.turn.held) this.events.onAudio(chunk);
@@ -297,6 +378,7 @@ export class LiveAgent {
     this.decide();
     const turn = this.turn;
     this.turn = newTurn();
+    this.refusedTurn = false;
     const said = turn.said.trim();
     if (!said) return;
     const heard = turn.heard.trim();
@@ -330,6 +412,7 @@ export class LiveAgent {
     const sc = m.serverContent;
     if (!sc) return;
     if (sc.inputTranscription?.text) {
+      if (!this.turn.heard) this.refusedTurn = false; // new speech: the refused call is behind us
       this.turn.speaker ??= this.currentSpeaker;
       this.turn.heard += sc.inputTranscription.text;
     }
@@ -349,6 +432,7 @@ export class LiveAgent {
         this.finishTurn();
       } else if (this.turn.tool) {
         // Gemini ends a turn after calling the tool; the answer comes in the next one.
+        this.turn.toolTurnEnded = true;
       } else {
         // Proactive audio: nothing said back is the room talking among themselves.
         if (this.turn.heard.trim()) this.log("live: heard, stayed quiet", { heard: this.turn.heard.trim().slice(0, 160) });
@@ -357,9 +441,60 @@ export class LiveAgent {
     }
   }
 
+  /**
+   * May this runbook_step call move the cursor? The reply gate mutes talk that is not for
+   * Earshot, but a tool call has already run by then, and next/back change state. So the same
+   * rule is applied before the call: "start" needs the name or the follow-up window; the other
+   * actions need the name, or the walkthrough's owner saying exactly a control word. The
+   * 20 s follow-up window never authorises a move, and with no transcript yet we do not guess.
+   */
+  private async runbookAllowed(action: RunbookAction): Promise<boolean> {
+    if (!this.addressing) return true;
+    const giveUp = Date.now() + DECIDE_WAIT_MS;
+    while (!this.turn.heard.trim() && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 25));
+    if (!this.turn.heard.trim()) return false;
+    if (saysEarshot(this.turn.heard) || this.ownerControl()) return true;
+    return action === "start" && this.followUp();
+  }
+
+  private async runbookCall(call: { id?: string; name?: string; args?: Record<string, unknown> }) {
+    const action = String(call.args?.action ?? "") as RunbookAction;
+    if (!this.tools.runbook) return { id: call.id, name: call.name, response: { error: "runbooks are not connected" } };
+    if (!RUNBOOK_ACTIONS.includes(action)) return { id: call.id, name: call.name, response: { error: "action must be start, next, repeat, back or done" } };
+    if (!(await this.runbookAllowed(action))) {
+      // Not for Earshot: nothing moves, and whatever Gemini says about it is muted.
+      this.refusedTurn = true; // Gemini's reply to this call, if any, is muted
+      if (this.turn.toolTurnEnded) {
+        this.turn = newTurn();
+      } else {
+        this.turn.gate = "mute";
+        this.turn.held = [];
+        this.turn.tool = false; // so the empty turn that follows resets, instead of leaving this talk to merge into the next
+      }
+      this.log("live: runbook_step ignored, not addressed", { action, heard: this.turn.heard.trim().slice(0, 160) });
+      return { id: call.id, name: call.name, response: { walkthrough: "ignored", note: "That was not said to Earshot. Do nothing and stay silent." } };
+    }
+    this.decide();
+    try {
+      const r = await this.tools.runbook(action);
+      if (r.active) {
+        const owner = action === "start" ? (this.turn.speaker ?? this.currentSpeaker) : (this.walk?.owner ?? null);
+        this.walk = { owner, lastAt: this.now() };
+      } else {
+        this.walk = null;
+      }
+      if (r.source && !this.turn.sources.includes(`[${r.source}]`)) this.turn.sources.push(`[${r.source}]`);
+      this.log("live: runbook", { action, active: r.active });
+      return { id: call.id, name: call.name, response: r.response };
+    } catch (err) {
+      return { id: call.id, name: call.name, response: { error: err instanceof Error ? err.message : String(err) } };
+    }
+  }
+
   private async answerTools(calls: { id?: string; name?: string; args?: Record<string, unknown> }[]): Promise<void> {
     const functionResponses = await Promise.all(
       calls.map(async (call) => {
+        if (call.name === "runbook_step") return this.runbookCall(call);
         if (call.name !== "get_incident_status") {
           return { id: call.id, name: call.name, response: { error: `unknown tool ${call.name}` } };
         }

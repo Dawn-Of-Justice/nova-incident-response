@@ -15,6 +15,8 @@ import { formatValue, SIGNALS } from "./evidence/signals.ts";
 import { sayable, sayAlertName, sayFor, sayService, saySignal } from "./voice/audio.ts";
 import type { Turn } from "./voice/live.ts";
 import { buildReport, buildTranscript } from "./report.ts";
+import { currentRunbook, type Corpus, type CorpusDocuments } from "./agent/corpus.ts";
+import { move, parseRunbook, type RunbookAction, type RunbookStep, type Walk } from "./agent/runbook.ts";
 
 export interface Delivery {
   /** Posts a new message and returns its id. */
@@ -32,6 +34,20 @@ export interface PipelineDeps {
   now?: () => Date;
   /** Gemini Enterprise: past incidents and runbooks. Without it, briefings stay evidence-only. */
   agent?: BriefingAgent;
+  /** The corpus, for the runbook navigator (runbook text). Without it, walkthroughs say runbooks are not connected. */
+  corpus?: Corpus & CorpusDocuments;
+}
+
+/** One answer from the runbook navigator. */
+export interface RunbookReply {
+  /** A walkthrough is running after this reply (false: it ended, or never started) */
+  active: boolean;
+  /** For typing: the step with its section and any human check */
+  text: string;
+  /** What Gemini Live's runbook_step tool returns: the step in sayable form, n of N, the human check */
+  voice: Record<string, unknown>;
+  /** The corpus document the step came from (cited as the turn's source) */
+  source?: string;
 }
 
 export interface AskContext {
@@ -61,6 +77,13 @@ export interface Pipeline {
   currentIncident(): Incident | null;
   /** Keeps a spoken exchange against the open incident (for its report); null if none is open. */
   recordVoiceTurn(turn: Turn): Incident | null;
+  /**
+   * The runbook navigator: walks the open incident's CURRENT runbook one step at a time.
+   * "start" begins at step 1; next/repeat/back move; done ends. Typed use (no context.voice)
+   * is recorded in the incident's conversation; spoken use is recorded by recordVoiceTurn
+   * once the reply actually reaches the room.
+   */
+  runbook(action: RunbookAction, userId: string, context?: { voice?: boolean }): Promise<RunbookReply>;
 }
 
 export function createPipeline(deps: PipelineDeps): Pipeline {
@@ -137,6 +160,81 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
     // The alert may have resolved while the briefing was being built.
     const fresh = store.get(incident.id)!;
     if (fresh.status === "resolved") await redraw(fresh);
+  }
+
+  // Runbook walkthroughs, one per incident, in memory (a restart ends them; that is fine).
+  const walks = new Map<number, Walk>();
+
+  const noWalk = (note: string, walkthrough: "not_running" | "unavailable"): RunbookReply => ({
+    active: false,
+    text: note,
+    voice: { walkthrough, note },
+  });
+
+  function stepReply(walk: Walk, step: RunbookStep, notice: string | undefined, starting: boolean): RunbookReply {
+    const total = walk.steps.length;
+    const previous = walk.steps[step.n - 2];
+    const sections = [...new Set(walk.steps.map((s) => s.section))].map((name) => `${name}: ${walk.steps.filter((s) => s.section === name).length}`);
+    const voice: Record<string, unknown> = {
+      walkthrough: "active",
+      runbook: walk.title,
+      step: step.n,
+      of: total,
+      section: step.section,
+      new_section: !previous || previous.section !== step.section,
+      step_text: step.text,
+      needs_human_check: step.humanCheck,
+      ...(step.check ? { human_check: step.check } : {}),
+      ...(starting ? { steps_by_section: sections } : {}),
+      ...(notice ? { note: notice } : {}),
+      source: `[${walk.docId}]`,
+    };
+    const text = [
+      `**${walk.title}, step ${step.n} of ${total}** (${step.section})`,
+      step.text,
+      ...(step.humanCheck ? [`⚠ Needs a human check${step.check ? `: ${step.check}` : "."}`] : []),
+      ...(notice ? [`_${notice}_`] : []),
+    ].join("\n");
+    return { active: true, text, voice, source: walk.docId };
+  }
+
+  async function startWalk(incident: Incident): Promise<RunbookReply> {
+    if (!deps.corpus) return noWalk("Runbooks are not connected on this Earshot.", "unavailable");
+    const runbookId = store.alerts(incident.id).map((a) => a.annotations.runbook_id).find(Boolean);
+    if (!runbookId) return noWalk(`The alert for incident #${incident.id} names no runbook, so there is nothing to walk through.`, "unavailable");
+    try {
+      const found = currentRunbook(await deps.corpus.index(), runbookId);
+      if ("missing" in found) {
+        return noWalk(
+          found.missing === "superseded-only"
+            ? `Only superseded versions of the ${runbookId} runbook exist, and I will not walk through those.`
+            : `There is no ${runbookId} runbook in the records.`,
+          "unavailable",
+        );
+      }
+      const parsed = parseRunbook(await deps.corpus.document(found.doc));
+      // The document says its own status in its header: if it disagrees with the metadata, do not trust it.
+      if (parsed.status && parsed.status !== "current") {
+        return noWalk(`The ${runbookId} runbook says it is ${parsed.status}, not current, so I will not walk through it.`, "unavailable");
+      }
+      if (!parsed.steps.length) return noWalk(`I could not find any steps in the ${runbookId} runbook.`, "unavailable");
+      const walk: Walk = {
+        incidentId: incident.id,
+        docId: found.doc.id,
+        runbookId,
+        title: found.doc.title,
+        steps: parsed.steps,
+        pos: 0,
+        lastAt: now().getTime(),
+      };
+      walks.set(incident.id, walk);
+      log("runbook walkthrough started", { incidentId: incident.id, runbook: found.doc.id, steps: walk.steps.length });
+      return stepReply(walk, walk.steps[0]!, undefined, true);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      log("runbook walkthrough could not start", { incidentId: incident.id, error: reason });
+      return noWalk(`I could not read the runbook: ${reason}`, "unavailable");
+    }
   }
 
   return {
@@ -227,6 +325,41 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       store.markFirstFollowup(incident.id, at);
       store.addTurn(incident.id, { at, kind: "voice", heard: turn.heard, said: turn.said, sources: turn.sources, interrupted: turn.interrupted });
       return incident;
+    },
+
+    async runbook(action, userId, context = {}) {
+      const incident = store.findLatestOpen();
+      for (const id of [...walks.keys()]) if (id !== incident?.id) walks.delete(id); // resolved, or another incident took over
+      if (!incident) return noWalk("There is no open incident right now.", "not_running");
+
+      let reply: RunbookReply;
+      if (action === "start") {
+        reply = await startWalk(incident);
+      } else {
+        const walk = walks.get(incident.id);
+        if (!walk) return noWalk("No runbook walkthrough is running. Ask me to walk through the runbook to start one.", "not_running");
+        const m = move(walk, action, now().getTime());
+        if (m.kind === "ended") {
+          walks.delete(incident.id);
+          const note = m.why === "idle" ? "The walkthrough ended after ten minutes with no activity." : "Walkthrough finished.";
+          reply = { active: false, text: note, voice: { walkthrough: "ended", reason: m.why, note, source: `[${walk.docId}]` }, source: walk.docId };
+        } else {
+          const notices = {
+            "first-step": "This is already the first step.",
+            "last-step": "That is the last step. Say done to finish.",
+            "past-end": "That was the last step. Say done to finish, or repeat or back.",
+          };
+          const notice = m.notice ? notices[m.notice] : undefined;
+          reply = stepReply(walk, m.step, notice, false);
+        }
+      }
+      log("runbook", { incidentId: incident.id, userId, action, active: reply.active, step: reply.voice.step });
+      if (!context.voice && reply.source) {
+        const at = now().toISOString();
+        store.markFirstFollowup(incident.id, at);
+        store.addTurn(incident.id, { at, kind: "typed", heard: `runbook ${action}`, said: reply.text, sources: [`[${reply.source}]`], interrupted: false });
+      }
+      return reply;
     },
 
     responderSeen(userId, via, messageId) {
