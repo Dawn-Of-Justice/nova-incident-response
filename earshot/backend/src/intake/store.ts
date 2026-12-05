@@ -23,6 +23,24 @@ export interface Incident {
   briefingPostedAt: string | null;
   firstResponderSeenAt: string | null;
   firstFollowupAt: string | null;
+  /** Set once the report thread has been posted, so a retried resolve job never posts it twice. */
+  reportPostedAt?: string | null;
+}
+
+export type JobKind = "brief" | "consult" | "resolve";
+export type JobState = "pending" | "running" | "done" | "failed";
+
+/** One unit of background work for an incident (see queue.ts). */
+export interface Job {
+  id: number;
+  incidentId: number;
+  kind: JobKind;
+  state: JobState;
+  attempts: number;
+  nextAt: string;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StoredAlert {
@@ -89,7 +107,30 @@ CREATE TABLE IF NOT EXISTS incident_turns (
   sources     TEXT NOT NULL,
   interrupted INTEGER NOT NULL DEFAULT 0
 );
+
+-- Background work (briefing, consulting the agent, the report), kept in SQLite so a restart
+-- or a failed Discord/Prometheus/Gemini call does not lose it. At most one active (pending or
+-- running) job per incident and kind.
+CREATE TABLE IF NOT EXISTS jobs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  incident_id INTEGER NOT NULL REFERENCES incidents (id),
+  kind        TEXT NOT NULL,
+  state       TEXT NOT NULL CHECK (state IN ('pending', 'running', 'done', 'failed')),
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  next_at     TEXT NOT NULL,
+  last_error  TEXT,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_active_per_kind
+  ON jobs (incident_id, kind) WHERE state IN ('pending', 'running');
+CREATE INDEX IF NOT EXISTS jobs_due ON jobs (state, next_at);
 `;
+
+// Briefing before consult before resolve: a job waits while an earlier step of the same incident
+// is still active, so the report never overtakes the briefing.
+const KIND_RANK = "CASE %K WHEN 'brief' THEN 0 WHEN 'consult' THEN 1 ELSE 2 END";
+const rank = (column: string) => KIND_RANK.replace("%K", column);
 
 type Row = Record<string, unknown>;
 
@@ -108,6 +149,21 @@ function toIncident(row: Row): Incident {
     briefingPostedAt: (row.briefing_posted_at as string | null) ?? null,
     firstResponderSeenAt: (row.first_responder_seen_at as string | null) ?? null,
     firstFollowupAt: (row.first_followup_at as string | null) ?? null,
+    reportPostedAt: (row.report_posted_at as string | null) ?? null,
+  };
+}
+
+function toJob(row: Row): Job {
+  return {
+    id: Number(row.id),
+    incidentId: Number(row.incident_id),
+    kind: row.kind as JobKind,
+    state: row.state as JobState,
+    attempts: Number(row.attempts),
+    nextAt: String(row.next_at),
+    lastError: (row.last_error as string | null) ?? null,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
   };
 }
 
@@ -156,6 +212,7 @@ export class IncidentStore {
     // Columns added after the first version: add them to databases made before.
     const columns = (this.db.prepare("PRAGMA table_info(incidents)").all() as Row[]).map((r) => String(r.name));
     if (!columns.includes("briefing_json")) this.db.exec("ALTER TABLE incidents ADD COLUMN briefing_json TEXT");
+    if (!columns.includes("report_posted_at")) this.db.exec("ALTER TABLE incidents ADD COLUMN report_posted_at TEXT");
   }
 
   close(): void {
@@ -221,6 +278,94 @@ export class IncidentStore {
         "UPDATE incidents SET discord_message_id = ?, briefing_posted_at = COALESCE(briefing_posted_at, ?), updated_at = ? WHERE id = ?",
       )
       .run(messageId, postedAt, new Date().toISOString(), id);
+  }
+
+  markReportPosted(id: number, at: string): void {
+    this.db.prepare("UPDATE incidents SET report_posted_at = ?, updated_at = ? WHERE id = ?").run(at, new Date().toISOString(), id);
+  }
+
+  // --- Job queue ---------------------------------------------------------------------------
+
+  /** Queues a job; null if one of this kind is already pending or running for the incident. */
+  enqueueJob(incidentId: number, kind: JobKind, nextAt: string): Job | null {
+    const now = new Date().toISOString();
+    const r = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO jobs (incident_id, kind, state, attempts, next_at, created_at, updated_at)
+         VALUES (?, ?, 'pending', 0, ?, ?, ?)`,
+      )
+      .run(incidentId, kind, nextAt, now, now);
+    return Number(r.changes) > 0 ? this.job(Number(r.lastInsertRowid)) : null;
+  }
+
+  job(id: number): Job | null {
+    const row = this.db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as Row | undefined;
+    return row ? toJob(row) : null;
+  }
+
+  jobs(incidentId?: number): Job[] {
+    const rows =
+      incidentId === undefined
+        ? this.db.prepare("SELECT * FROM jobs ORDER BY id").all()
+        : this.db.prepare("SELECT * FROM jobs WHERE incident_id = ? ORDER BY id").all(incidentId);
+    return (rows as Row[]).map(toJob);
+  }
+
+  /**
+   * Takes the jobs that are due and may run now: marks them running and counts the attempt. At
+   * most one per incident, and none while an earlier step of that incident is still active.
+   */
+  claimDueJobs(nowIso: string): Job[] {
+    return this.transaction(() => {
+      const candidates = this.db
+        .prepare(
+          `SELECT j.* FROM jobs j
+           WHERE j.state = 'pending' AND j.next_at <= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM jobs o
+               WHERE o.incident_id = j.incident_id AND o.id <> j.id
+                 AND (o.state = 'running' OR (o.state = 'pending' AND ${rank("o.kind")} < ${rank("j.kind")})))
+           ORDER BY j.next_at, j.id`,
+        )
+        .all(nowIso) as Row[];
+      const claimed: Job[] = [];
+      const seen = new Set<number>();
+      for (const row of candidates) {
+        const incidentId = Number(row.incident_id);
+        if (seen.has(incidentId)) continue;
+        seen.add(incidentId);
+        this.db
+          .prepare("UPDATE jobs SET state = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?")
+          .run(new Date().toISOString(), Number(row.id));
+        claimed.push(this.job(Number(row.id))!);
+      }
+      return claimed;
+    });
+  }
+
+  markJobDone(id: number): void {
+    this.db.prepare("UPDATE jobs SET state = 'done', last_error = NULL, updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+  }
+
+  rescheduleJob(id: number, nextAt: string, error: string): void {
+    this.db
+      .prepare("UPDATE jobs SET state = 'pending', next_at = ?, last_error = ?, updated_at = ? WHERE id = ?")
+      .run(nextAt, error, new Date().toISOString(), id);
+  }
+
+  failJob(id: number, error: string): void {
+    this.db.prepare("UPDATE jobs SET state = 'failed', last_error = ?, updated_at = ? WHERE id = ?").run(error, new Date().toISOString(), id);
+  }
+
+  /**
+   * At startup: jobs left running belong to a process that died. They go back to pending, and
+   * the attempt that was cut short does not count against them.
+   */
+  recoverRunningJobs(nowIso: string): number {
+    const r = this.db
+      .prepare("UPDATE jobs SET state = 'pending', attempts = MAX(attempts - 1, 0), next_at = ?, updated_at = ? WHERE state = 'running'")
+      .run(nowIso, new Date().toISOString());
+    return Number(r.changes);
   }
 
   /** The open incident a question in the channel is about: the most recent one (brief B4). */
