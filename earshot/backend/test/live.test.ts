@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { LiveServerMessage } from "@google/genai";
-import { LiveAgent, liveConfig, type LiveCallbacks, type LiveEvents, type LiveSessionLike, type Turn } from "../src/voice/live.ts";
-import { Mixer, Upsampler } from "../src/voice/pcm.ts";
+import { LiveAgent, liveConfig, saysEarshot, type LiveCallbacks, type LiveEvents, type LiveSessionLike, type Turn } from "../src/voice/live.ts";
+import { Floor, Mixer, Upsampler } from "../src/voice/pcm.ts";
 
 // ---------- audio plumbing ----------
 
@@ -51,6 +51,31 @@ test("after a quiet spell the mixer stops sending and says so once", () => {
   m.push("a", pcm([7]), 5000);
   assert.ok(m.tick(5040).audio, "wakes up on new speech, clock restarted");
   assert.equal(m.tick(5040 + 0).audio, null);
+});
+
+test("the floor: one voice at a time, kept until a pause, then free for the next person", () => {
+  const f = new Floor(1200);
+  assert.deepEqual(f.offer("asha", 0, false), { send: true, tookFloor: true });
+  assert.deepEqual(f.offer("ravi", 100, false), { send: false, tookFloor: false }, "Ravi talks over Asha: not sent");
+  assert.deepEqual(f.offer("asha", 900, false), { send: true, tookFloor: false });
+  assert.deepEqual(f.offer("ravi", 1800, false), { send: false, tookFloor: false }, "Asha paused only 0.9 s");
+  assert.deepEqual(f.offer("ravi", 2200, false), { send: true, tookFloor: true }, "after 1.3 s of quiet the floor is free");
+  assert.equal(f.speaker, "ravi");
+});
+
+test("while Earshot answers, only the person who asked can interrupt", () => {
+  const f = new Floor(1200);
+  f.offer("asha", 0, false);
+  assert.equal(f.offer("ravi", 5000, true).send, false, "long after Asha's question, Ravi still cannot cut the answer");
+  assert.equal(f.offer("asha", 5100, true).send, true, "Asha can");
+  assert.equal(f.offer("ravi", 9000, false).send, true, "once the answer is over and Asha is quiet, the floor is free");
+});
+
+test("the floor is freed when its holder leaves", () => {
+  const f = new Floor(1200);
+  f.offer("asha", 0, false);
+  f.leave("asha");
+  assert.equal(f.offer("ravi", 10, false).tookFloor, true);
 });
 
 test("a speaker who leaves stops being mixed", () => {
@@ -197,6 +222,31 @@ test("the name as speech recognition mishears it still counts", async () => {
   }
 });
 
+test("the name is recognised however speech recognition writes it, in English and Indian languages", () => {
+  const yes = [
+    "Earshot, what's happening?",
+    "Your shot. What's happening with checkout?",
+    "Dear shirt, can you sing a song?", // heard in production
+    "ear-shot status",
+    "ആർ‌ഷോട്ട്, എന്താ സംഭവിക്കുന്നതെന്ന് ഒന്ന് പറയാമോ?", // Malayalam, with the joiner Gemini emitted
+    "ഇയർഷോട്ട് എന്താണ് പ്രശ്നം",
+    "ईयरशॉट, क्या हो रहा है?",
+    "इयर शॉट चेकआउट में क्या हुआ",
+    "இயர்ஷாட், என்ன நடக்கிறது?",
+    "ఇయర్‌షాట్ ఏమైంది",
+    "ಇಯರ್‌ಶಾಟ್ ಏನಾಯಿತು",
+  ];
+  for (const t of yes) assert.equal(saysEarshot(t), true, t);
+  const no = [
+    "Did you already restart the workers, or should I do it?",
+    "the order queue is growing",
+    "എന്താ സംഭവിക്കുന്നത്?", // Malayalam with no name
+    "क्या हो रहा है?",
+    "shot in the dark",
+  ];
+  for (const t of no) assert.equal(saysEarshot(t), false, t);
+});
+
 test("a follow-up soon after an answer needs no name; much later it does", async () => {
   const { agent, gemini, got, clock } = agentWith();
   await agent.start();
@@ -207,6 +257,22 @@ test("a follow-up soon after an answer needs no name; much later it does", async
   clock.t += 60_000;
   await exchange(gemini, "Okay, I'll restart them.", "Understood.");
   assert.equal(got.turns.length, 2, "a minute later, talk without the name is not for Earshot");
+});
+
+test("a follow-up without the name counts only from the person Earshot just answered", async () => {
+  const { agent, gemini, got, clock } = agentWith();
+  await agent.start();
+  agent.noteSpeaker("asha");
+  await exchange(gemini, "Earshot, is it the workers?", "Workers stopped eight minutes ago.");
+  assert.equal(got.turns.length, 1);
+  clock.t += 5_000;
+  agent.noteSpeaker("ravi");
+  await exchange(gemini, "Should I restart them now?", "Check payments latency first.");
+  assert.equal(got.turns.length, 1, "Ravi did not address Earshot and was not the one answered: muted");
+  clock.t += 2_000;
+  agent.noteSpeaker("asha");
+  await exchange(gemini, "And what about payments?", "Payments latency is steady.");
+  assert.equal(got.turns.length, 2, "Asha's follow-up is answered");
 });
 
 test("if the transcript of the question is late, the reply is held briefly, then played", async () => {

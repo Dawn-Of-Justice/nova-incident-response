@@ -5,6 +5,53 @@
 //     --Mixer--> one 16 kHz mono stream --> Gemini Live
 //   Gemini Live (24 kHz mono) --Upsampler--> 48 kHz stereo --> Discord (Opus-encoded by the player)
 
+/**
+ * One voice at a time to Gemini, like passing a microphone. Mixing several people into one
+ * stream confused Gemini in production: overlapping talk never left a pause, so it never knew a
+ * question had ended, and side conversations turned into searches.
+ *
+ * - The first person to speak while the floor is free takes it; only their audio is sent.
+ * - They keep it until they have been quiet for `releaseMs`.
+ * - While Earshot is answering, the floor is held by whoever asked: only they can interrupt it,
+ *   so people talking among themselves do not cut the answer off.
+ */
+export class Floor {
+  private holder: string | null = null;
+  private lastHeard = 0;
+  private readonly releaseMs: number;
+
+  constructor(releaseMs = 1200) {
+    this.releaseMs = releaseMs;
+  }
+
+  get speaker(): string | null {
+    return this.holder;
+  }
+
+  /**
+   * Someone's audio arrived. Returns whether it should be sent to Gemini, and whether this
+   * person has just taken the floor.
+   */
+  offer(userId: string, now: number, earshotSpeaking: boolean): { send: boolean; tookFloor: boolean } {
+    if (this.holder && this.holder !== userId && !earshotSpeaking && now - this.lastHeard > this.releaseMs) {
+      this.holder = null;
+    }
+    if (!this.holder) {
+      this.holder = userId;
+      this.lastHeard = now;
+      return { send: true, tookFloor: true };
+    }
+    if (this.holder !== userId) return { send: false, tookFloor: false };
+    this.lastHeard = now;
+    return { send: true, tookFloor: false };
+  }
+
+  /** The holder left the channel. */
+  leave(userId: string): void {
+    if (this.holder === userId) this.holder = null;
+  }
+}
+
 /** 24 kHz mono -> 48 kHz stereo, by linear interpolation; keeps the last sample across chunks. */
 export class Upsampler {
   private last: number | null = null;

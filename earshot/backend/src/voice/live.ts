@@ -122,12 +122,32 @@ const MAX_RECONNECTS = 5;
  * one engineer asking another "did you restart the workers?". So a reply reaches the room only
  * if Earshot was addressed by name, or as a follow-up within FOLLOW_UP_MS of its last answer.
  */
-export const WAKE_WORDS = /\b(?:ear ?shot|your ?shot|year ?shot|here ?shot|air ?shot|ear ?shut|hear ?shot)\b/i;
-const FOLLOW_UP_MS = 30_000;
+// English, and how speech recognition mishears it: "Your shot", "Dear shirt", "Here short"...
+const LATIN_NAME = /\b(?:ear|dear|here|hear|year|your|air|ir)[\s-]?(?:shot|shots|shut|shirt|short)\b/i;
+// The name as Gemini writes it when people speak an Indian language (in testing, Malayalam
+// came back as "ആർ‌ഷോട്ട്"): Malayalam, Hindi, Tamil, Telugu, Kannada.
+const INDIC_NAME = new RegExp(
+  [
+    "(?:ആ|ഇ|ഈ|എ|ഇയ|ഈയ)(?:ർ|ര്)\\s*(?:ഷോ|ഷാ|ഷൊ)", // Malayalam
+    "(?:ई|इ|ए|आ)(?:य|अ)?र\\s*(?:शॉ|शो|शा)", // Hindi
+    "(?:இய|ஏ|இ)ர்\\s*(?:ஷா|ஷோ)", // Tamil
+    "(?:ఇయ|ఏ|ఇ)ర్\\s*(?:షా|షో)", // Telugu
+    "(?:ಇಯ|ಏ|ಇ)ರ್\\s*(?:ಶಾ|ಶೋ)", // Kannada
+  ].join("|"),
+);
+
+/** Did someone say Earshot's name? Ignores the invisible joiners Indic text often carries. */
+export function saysEarshot(text: string): boolean {
+  const t = text.normalize("NFC").replace(/[​-‍﻿]/g, "");
+  return LATIN_NAME.test(t) || INDIC_NAME.test(t);
+}
+const FOLLOW_UP_MS = 20_000;
 /** How long to hold the start of a reply while waiting for the transcript of the question */
 const DECIDE_WAIT_MS = 800;
 
 interface TurnState extends Turn {
+  /** Who held the floor when this turn's question was asked */
+  speaker: string | null;
   audio: boolean;
   tool: boolean;
   gate: "undecided" | "allow" | "mute";
@@ -135,7 +155,7 @@ interface TurnState extends Turn {
 }
 
 function newTurn(): TurnState {
-  return { heard: "", said: "", sources: [], interrupted: false, audio: false, tool: false, gate: "undecided", held: [] };
+  return { heard: "", said: "", sources: [], interrupted: false, audio: false, tool: false, gate: "undecided", held: [], speaker: null };
 }
 
 export class LiveAgent {
@@ -145,6 +165,8 @@ export class LiveAgent {
   private reconnects = 0;
   private turn: TurnState = newTurn();
   private lastAnswerAt = -Infinity;
+  private lastAnswerSpeaker: string | null = null;
+  private currentSpeaker: string | null = null;
   private decideTimer: NodeJS.Timeout | null = null;
   private readonly settings: LiveSettings;
   private readonly tools: LiveTools;
@@ -198,6 +220,13 @@ export class LiveAgent {
     this.log("live: connected", { model: this.settings.model, resumed: Boolean(this.resumeHandle) });
   }
 
+  /** The person whose audio is being sent now (the floor holder). */
+  noteSpeaker(userId: string): void {
+    this.currentSpeaker = userId;
+    // Before anything of this turn is heard, it belongs to whoever speaks now.
+    if (!this.turn.heard) this.turn.speaker = userId;
+  }
+
   /** 16 kHz mono 16-bit PCM from the room. */
   sendAudio(pcm16k: Buffer): void {
     this.session?.sendRealtimeInput({ audio: { data: pcm16k.toString("base64"), mimeType: "audio/pcm;rate=16000" } });
@@ -237,7 +266,10 @@ export class LiveAgent {
 
   /** Was Earshot spoken to: its name in what was heard, or a follow-up soon after an answer? */
   private addressed(): boolean {
-    return WAKE_WORDS.test(this.turn.heard) || this.now() - this.lastAnswerAt < FOLLOW_UP_MS;
+    if (saysEarshot(this.turn.heard)) return true;
+    // A follow-up without the name counts only from the person Earshot just answered.
+    const sameSpeaker = !this.turn.speaker || !this.lastAnswerSpeaker || this.turn.speaker === this.lastAnswerSpeaker;
+    return sameSpeaker && this.now() - this.lastAnswerAt < FOLLOW_UP_MS;
   }
 
   private decide(): void {
@@ -273,6 +305,7 @@ export class LiveAgent {
       return;
     }
     this.lastAnswerAt = this.now();
+    this.lastAnswerSpeaker = turn.speaker;
     this.events.onTurn({ heard, said, sources: turn.sources, interrupted: turn.interrupted });
   }
 
@@ -296,7 +329,10 @@ export class LiveAgent {
 
     const sc = m.serverContent;
     if (!sc) return;
-    if (sc.inputTranscription?.text) this.turn.heard += sc.inputTranscription.text;
+    if (sc.inputTranscription?.text) {
+      this.turn.speaker ??= this.currentSpeaker;
+      this.turn.heard += sc.inputTranscription.text;
+    }
     if (sc.outputTranscription?.text) this.turn.said += sc.outputTranscription.text;
     for (const part of sc.modelTurn?.parts ?? []) {
       if (part.inlineData?.data) this.onModelAudio(Buffer.from(part.inlineData.data, "base64"));

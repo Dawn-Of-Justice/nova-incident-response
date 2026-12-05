@@ -24,7 +24,7 @@ import prism from "prism-media";
 import { PassThrough, Readable } from "node:stream";
 import { stereo48kToMono16k } from "./audio.ts";
 import type { LiveEvents, Turn } from "./live.ts";
-import { Mixer, Upsampler } from "./pcm.ts";
+import { Floor, Mixer, Upsampler } from "./pcm.ts";
 
 /** What the room needs from the Live agent (the real one, or a fake in tests). */
 export interface VoiceAgent {
@@ -32,6 +32,8 @@ export interface VoiceAgent {
   sendAudio(pcm16k: Buffer): void;
   endAudio(): void;
   stop(): void;
+  /** Who holds the floor now: used to allow follow-ups only from the person just answered. */
+  noteSpeaker?(userId: string): void;
 }
 
 export interface RoomOptions {
@@ -62,6 +64,9 @@ export class VoiceRoom {
   private sending = false;
   private readonly speakers = new Map<string, Speaker>();
   private mixer = new Mixer(Date.now());
+  private readonly floor = new Floor();
+  /** True from Earshot's first reply chunk until the reply ends or is cut off. */
+  private earshotSpeaking = false;
   private mixTimer: NodeJS.Timeout | null = null;
   private reply: PassThrough | null = null;
   private readonly upsampler = new Upsampler();
@@ -87,7 +92,7 @@ export class VoiceRoom {
 
     const stream = this.connection.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.Manual } });
     const decoder = new prism.opus.Decoder({ rate: 48_000, channels: 2, frameSize: 960 });
-    decoder.on("data", (chunk: Buffer) => this.mixer.push(userId, stereo48kToMono16k(chunk), Date.now()));
+    decoder.on("data", (chunk: Buffer) => this.hear(userId, stereo48kToMono16k(chunk)));
     decoder.on("error", (err) => this.options.log("voice: could not decode audio", { userId, error: err.message }));
     stream.on("data", (packet: Buffer) => {
       if (packet.length > 3) decoder.write(packet); // skip Discord's tiny silence frames
@@ -104,6 +109,7 @@ export class VoiceRoom {
     s.decoder.destroy();
     this.speakers.delete(userId);
     this.mixer.remove(userId);
+    this.floor.leave(userId);
     this.options.log("voice: stopped listening to", { userId, speakers: this.speakers.size });
   }
 
@@ -174,7 +180,19 @@ export class VoiceRoom {
       .catch(() => {});
   }
 
+  /** Audio from one person: sent to Gemini only if they hold the floor. */
+  private hear(userId: string, pcm16k: Buffer): void {
+    const now = Date.now();
+    const { send, tookFloor } = this.floor.offer(userId, now, this.earshotSpeaking);
+    if (tookFloor) {
+      this.agent?.noteSpeaker?.(userId);
+      this.options.log("voice: floor", { userId });
+    }
+    if (send) this.mixer.push(userId, pcm16k, now);
+  }
+
   private playChunk(pcm24k: Buffer): void {
+    this.earshotSpeaking = true;
     const pcm48kStereo = this.upsampler.push(pcm24k);
     // A new reply, or the player went idle mid-reply: start a fresh stream for what follows.
     if (!this.reply || this.player.state.status === AudioPlayerStatus.Idle) {
@@ -186,6 +204,7 @@ export class VoiceRoom {
   }
 
   private endReply(): void {
+    this.earshotSpeaking = false;
     this.reply?.end();
     this.reply = null;
     this.upsampler.reset();
@@ -193,6 +212,7 @@ export class VoiceRoom {
 
   /** Barge-in: cut the answer off now. */
   private stopReply(why: string): void {
+    this.earshotSpeaking = false;
     const wasPlaying = this.player.state.status !== AudioPlayerStatus.Idle;
     this.player.stop(true);
     this.reply?.destroy();
