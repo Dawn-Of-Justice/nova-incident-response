@@ -45,7 +45,7 @@ Voice is on when `GCP_PROJECT_ID` is set and you're signed in as `earshot-server
 `VOICE_MODE=live` (the default):
 
 - Join the incident voice channel: Earshot joins too, posts that it is listening, and says hello.
-- Say "Earshot, ..." and ask. Gemini Live hears you, calls Earshot's `get_incident_status`
+- Say "Nova, ..." and ask ("Earshot, ..." works too, but is often misheard). Gemini Live hears you, calls Earshot's `get_incident_status`
   tool for the facts, and answers out loud in a sentence or three. Talk among yourselves and
   it stays quiet (proactive audio).
 - Talk over it and it stops (barge-in). Each exchange is posted in the channel with sources.

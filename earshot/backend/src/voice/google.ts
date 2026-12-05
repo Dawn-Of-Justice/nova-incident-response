@@ -35,6 +35,7 @@ export class SpeechError extends Error {}
 /** Names a responder will say that a general model may mishear. */
 export const DEFAULT_PHRASES = [
   "Earshot",
+  "Nova",
   "TinkerCart",
   "checkout-api",
   "order-queue",

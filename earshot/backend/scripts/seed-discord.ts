@@ -50,7 +50,7 @@ const POSTS: { channel: string; embeds: object[] }[] = [
           {
             name: "When you're paged",
             value:
-              "1. Read Earshot's briefing in #incidents: what is happening, whether we've seen it before, the first check.\n2. Join the **incident-bridge** voice channel. Earshot joins too.\n3. Say \"Earshot, ...\" to ask anything: what changed, what the runbook says, when it started.\n4. Talk over it to cut it off. Everything it says is posted in #incidents with sources.",
+              "1. Read Earshot's briefing in #incidents: what is happening, whether we've seen it before, the first check.\n2. Join the **incident-bridge** voice channel. Earshot joins too.\n3. Say \"Nova, ...\" to ask anything: what changed, what the runbook says, when it started.\n4. Talk over it to cut it off. Everything it says is posted in #incidents with sources.",
           },
           {
             name: "Who is on call",

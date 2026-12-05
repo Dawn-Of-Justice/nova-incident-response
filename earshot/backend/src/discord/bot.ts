@@ -167,7 +167,7 @@ export class DiscordBot implements Delivery {
           events,
           this.log,
         ),
-      greeting: () => tts.speak("Earshot here. Say Earshot when you want me."),
+      greeting: () => tts.speak("Earshot here. Say Nova when you want me."),
       announce: async (text) => void (await this.postVoiceLog(text)),
       postTurn: async (turn) => {
         const incident = this.handlers?.recordVoiceTurn(turn) ?? null;

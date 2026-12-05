@@ -66,10 +66,10 @@ export interface LiveTools {
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
 
-export const SYSTEM_INSTRUCTION = `You are Earshot, the incident assistant for TinkerCart's on-call engineers. You are in their voice call during an incident. The people in the call are engineers talking to each other, and sometimes to you.
+export const SYSTEM_INSTRUCTION = `You are Earshot, the incident assistant for TinkerCart's on-call engineers. In the voice call people call you "Nova" (short and easy to hear); "Earshot" is also your name. You are in their voice call during an incident. The people in the call are engineers talking to each other, and sometimes to you.
 
 When to speak:
-- Speak only when someone addresses you (for example "Earshot, ...") or clearly asks you something about the incident, or, during a runbook walkthrough, says next, repeat, back or done. Otherwise stay silent. Never comment on their conversation.
+- Speak only when someone addresses you (for example "Nova, ..." or "Earshot, ...") or clearly asks you something about the incident, or, during a runbook walkthrough, says next, repeat, back or done. Otherwise stay silent. Never comment on their conversation.
 - If someone talks while you are speaking, stop and listen.
 
 What to say:
@@ -136,13 +136,23 @@ const TAG = /\[(?:Alert|Signal \d+)\]/g;
 const MAX_RECONNECTS = 5;
 
 /**
- * "Earshot", and the ways speech recognition mishears it ("Your shot" in our first test).
- * Gemini's own judgement (proactive audio) is not enough on its own: in testing it answered
- * one engineer asking another "did you restart the workers?". So a reply reaches the room only
- * if Earshot was addressed by name, or as a follow-up within FOLLOW_UP_MS of its last answer.
+ * The name people call it in the voice room. Gemini's own judgement (proactive audio) is not
+ * enough on its own: in testing it answered one engineer asking another "did you restart the
+ * workers?". So a reply reaches the room only if it was addressed by name, or as a follow-up
+ * within FOLLOW_UP_MS of its last answer.
+ *
+ * The call word is "Nova": "Earshot" proved hard to hear (production logs on 2026-12-05 had it
+ * as "Harsha", "Ears hot", "Dear shirt"). "Nova" is a common word that speech recognition
+ * spells the same way across accents and scripts. "Earshot" and its known mishearings still
+ * work, so nothing that worked before stops. ("Harsha" is not matched: it is a person's name.)
  */
-// English, and how speech recognition mishears it: "Your shot", "Dear shirt", "Here short"...
-const LATIN_NAME = /\b(?:ear|dear|here|hear|year|your|air|ir)[\s-]?(?:shot|shots|shut|shirt|short)\b/i;
+const NOVA_LATIN = /\b(?:nova|novah|nowa)\b/i;
+// How Gemini writes "Nova" when people speak an Indian language: Malayalam, Hindi, Tamil,
+// Telugu, Kannada. (Malayalam "നോവ്" means pain; the trailing vowel sign is required, and
+// incident talk rarely needs the word, so the risk of a stray match is small.)
+const NOVA_INDIC = /നോവാ?(?![്])|नोवा|நோவா|నోవా|ನೋವಾ/;
+// English, and how speech recognition mishears it: "Your shot", "Dear shirt", "Ears hot"...
+const LATIN_NAME = /\b(?:(?:ear|dear|here|hear|year|your|air|ir)[\s-]?(?:shot|shots|shut|shirt|short)|ears[\s-]?hot)\b/i;
 // The name as Gemini writes it when people speak an Indian language (in testing, Malayalam
 // came back as "ആർ‌ഷോട്ട്"): Malayalam, Hindi, Tamil, Telugu, Kannada.
 const INDIC_NAME = new RegExp(
@@ -155,10 +165,10 @@ const INDIC_NAME = new RegExp(
   ].join("|"),
 );
 
-/** Did someone say Earshot's name? Ignores the invisible joiners Indic text often carries. */
+/** Did someone call it by name ("Nova", or "Earshot")? Ignores the invisible joiners Indic text often carries. */
 export function saysEarshot(text: string): boolean {
   const t = text.normalize("NFC").replace(/[​-‍﻿]/g, "");
-  return LATIN_NAME.test(t) || INDIC_NAME.test(t);
+  return NOVA_LATIN.test(t) || NOVA_INDIC.test(t) || LATIN_NAME.test(t) || INDIC_NAME.test(t);
 }
 const FOLLOW_UP_MS = 20_000;
 

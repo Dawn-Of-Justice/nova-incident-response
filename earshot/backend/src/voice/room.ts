@@ -171,7 +171,7 @@ export class VoiceRoom {
     }, MIX_TICK_MS);
 
     // Announce and greet without holding up listening.
-    say("Earshot joined the voice channel and is listening to allowlisted responders. Say \"Earshot\" to ask about the incident.");
+    say("Earshot joined the voice channel and is listening to allowlisted responders. Say \"Nova\" to ask about the incident.");
     void this.options
       .greeting?.()
       .then((greeting) => {

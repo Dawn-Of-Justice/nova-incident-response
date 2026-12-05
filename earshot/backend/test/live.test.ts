@@ -235,6 +235,7 @@ test("the name is recognised however speech recognition writes it, in English an
     "இயர்ஷாட், என்ன நடக்கிறது?",
     "ఇయర్‌షాట్ ఏమైంది",
     "ಇಯರ್‌ಶಾಟ್ ಏನಾಯಿತು",
+    "Ears hot ayyayi.", // heard in production
   ];
   for (const t of yes) assert.equal(saysEarshot(t), true, t);
   const no = [
@@ -243,7 +244,27 @@ test("the name is recognised however speech recognition writes it, in English an
     "എന്താ സംഭവിക്കുന്നത്?", // Malayalam with no name
     "क्या हो रहा है?",
     "shot in the dark",
+    "Hey Harsha, can you check the logs?", // a teammate's name, not a mishearing we accept
+    "it's hot in here",
+    "Supernova deploy finished", // the word inside another word
   ];
+  for (const t of no) assert.equal(saysEarshot(t), false, t);
+});
+
+test("Nova is the call word, in English and Indian languages", () => {
+  const yes = [
+    "Nova, what's happening with checkout?",
+    "Hey nova, status?",
+    "okay Nova walk me through the runbook",
+    "നോവ, എന്താ സംഭവിക്കുന്നത്?", // Malayalam
+    "നോവാ, ചെക്ക്ഔട്ട് എന്തായി",
+    "नोवा, क्या हो रहा है?", // Hindi
+    "நோவா, என்ன நடக்கிறது?", // Tamil
+    "నోవా ఏమైంది", // Telugu
+    "ನೋವಾ ಏನಾಯಿತು", // Kannada
+  ];
+  for (const t of yes) assert.equal(saysEarshot(t), true, t);
+  const no = ["innovation sprint", "Casanova", "എനിക്ക് നോവ് ഉണ്ട്" /* Malayalam: "I have pain" */];
   for (const t of no) assert.equal(saysEarshot(t), false, t);
 });
 
