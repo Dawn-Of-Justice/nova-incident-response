@@ -20,3 +20,6 @@ world/**/grafana-data/
 Thumbs.db
 # Request catcher output
 world/caught/
+
+# Agent worktrees (local only)
+.claude/worktrees/
