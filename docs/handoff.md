@@ -317,8 +317,8 @@ closed, Nova left, and the draft postmortem was posted.
    all of this: `EARSHOT_WEBHOOK_URL=http://10.160.0.3:3001/hooks/grafana` and Prometheus on
    `10.160.0.2:9090`. Until then only the dashboard's replay reaches Earshot, and briefings
    have no live signals. Once it is done, every real `page` alert pages Salo's phone, so tell
-   him before the joint `workers-stall` run.
-2. **Do you want to be paged too?** If yes, tell Salo: he can invite you to the PagerDuty account
+   Salo before the joint `workers-stall` run.
+2. **Do you want to be paged too?** If yes, tell Salo, who can invite you to the PagerDuty account
    and add you to the "TinkerCart Checkout-ep" escalation policy (and you would install the
    PagerDuty app). Not required for the demo.
 3. **`GET /deploys`** is still needed for the change investigator ("Nova, what changed?"); the
