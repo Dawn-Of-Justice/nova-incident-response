@@ -35,6 +35,10 @@ class FakeDelivery implements Delivery {
   async edit(id: string, message: MessageJson) {
     this.edits.push({ id, message });
   }
+  threads: { under: string; name: string; messages: (MessageJson | string)[] }[] = [];
+  async postInThread(under: string, name: string, messages: (MessageJson | string)[]) {
+    this.threads.push({ under, name, messages });
+  }
 }
 
 async function setup(prometheusUrl?: string) {
@@ -133,11 +137,14 @@ test("if evidence gathering itself breaks, the alert's own facts are posted, nev
   assert.match(field(message, "Still open"), /Briefing unavailable: client bug/);
 });
 
-test("Prometheus down: the briefing still posts, and says which signals could not be read", async () => {
+test("Prometheus down: the briefing still posts, and says so once, not once per signal", async () => {
   const { delivery, pipeline, receive } = await setup("http://127.0.0.1:1");
   await pipeline.onIntake(receive("alert-firing.json"));
   assert.equal(delivery.posted.length, 1);
   assert.match(field(delivery.posted[0]!, "What is happening"), /\[Alert\]/);
+  const open = field(delivery.posted[0]!, "Still open");
+  assert.match(open, /Could not read 6 of the signals: cannot reach Prometheus at http:\/\/127\.0\.0\.1:1/);
+  assert.equal(open.match(/cannot reach Prometheus/g)!.length, 1);
 });
 
 test("/ask goes to the latest open incident, marks the first follow-up, and is honest about the agent", async () => {
@@ -180,6 +187,53 @@ test("a reply counts only when it replies to a briefing", async () => {
   await pipeline.onIntake(receive("alert-firing.json"));
   assert.equal(await pipeline.ask("hm", "u1", { replyToMessageId: "someone-elses-message" }), null);
   assert.match((await pipeline.ask("hm", "u1", { replyToMessageId: "msg-1" }))!.text, /About incident #1/);
+});
+
+test("voice transcripts are filed under the most recent open incident, or nowhere when none is open", async () => {
+  const { pipeline, receive } = await setup();
+  assert.equal(pipeline.currentIncident(), null);
+  await pipeline.onIntake(receive("alert-firing.json"));
+  const current = pipeline.currentIncident()!;
+  assert.equal(current.id, 1);
+  assert.equal(current.discordMessageId, "msg-1", "the briefing message the thread grows from");
+  await pipeline.onIntake(receive("alert-resolved.json"));
+  assert.equal(pipeline.currentIncident(), null);
+});
+
+test("when an incident resolves, its report and whole conversation go in a thread under its briefing", async () => {
+  const { delivery, pipeline, receive, store, clock } = await setup();
+  await pipeline.onIntake(receive("alert-firing.json"));
+  clock.t += 30_000;
+  const incident = pipeline.recordVoiceTurn({ heard: "Earshot, status?", said: "Workers stopped.", sources: ["[Signal 1]"], interrupted: false });
+  assert.equal(incident!.id, 1);
+  clock.t += 30_000;
+  await pipeline.ask("rollback?", "u1");
+  await pipeline.onIntake(receive("alert-resolved.json"));
+
+  assert.equal(delivery.threads.length, 1);
+  const thread = delivery.threads[0]!;
+  assert.equal(thread.under, "msg-1", "under this incident's own briefing");
+  assert.equal(thread.name, "Report · #1 CheckoutTimeoutsHigh on checkout-api");
+  const [report, ...transcript] = thread.messages;
+  assert.match((report as MessageJson).embeds[0]!.title, /^Incident report · #1/);
+  assert.match(String(transcript[0]), /Heard:\*\* “Earshot, status\?”[\s\S]*Asked \(typed\):\*\* “rollback\?”/);
+  assert.equal(store.turns(1).length, 2);
+});
+
+test("Gemini's tool calls are not counted as questions until the exchange reaches the room", async () => {
+  const { pipeline, receive, store } = await setup();
+  await pipeline.onIntake(receive("alert-firing.json"));
+  await pipeline.ask("did you restart it?", "voice", { voice: true });
+  assert.equal(store.list()[0]!.firstFollowupAt, null);
+  assert.equal(store.turns(1).length, 0);
+  pipeline.recordVoiceTurn({ heard: "Earshot, status?", said: "Firing.", sources: [], interrupted: false });
+  assert.notEqual(store.list()[0]!.firstFollowupAt, null);
+  assert.equal(store.turns(1)[0]!.kind, "voice");
+});
+
+test("a spoken exchange with nothing open is not filed anywhere", async () => {
+  const { pipeline } = await setup();
+  assert.equal(pipeline.recordVoiceTurn({ heard: "hi", said: "hello", sources: [], interrupted: false }), null);
 });
 
 test("with nothing open, /ask says so", async () => {

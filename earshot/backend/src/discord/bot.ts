@@ -14,10 +14,12 @@ import {
   REST,
   Routes,
   SlashCommandBuilder,
+  ThreadAutoArchiveDuration,
   type SendableChannels,
 } from "discord.js";
 import { isResponder, type DiscordConfig } from "../config.ts";
 import type { Delivery, Pipeline } from "../pipeline.ts";
+import type { Incident } from "../intake/store.ts";
 import { voiceQuestion } from "../voice/conversation.ts";
 import type { SpeechToText, TextToSpeech } from "../voice/google.ts";
 import { VoiceSession } from "../voice/session.ts";
@@ -33,17 +35,18 @@ export interface VoiceProviders {
   live?: LiveSettings;
 }
 
-function formatTurn(turn: Turn): string {
+function formatTurn(turn: Turn, incident: Incident | null): string {
+  const tag = incident ? `**#${incident.id}** · ` : "";
   const lines = [
-    turn.heard ? `**Heard:** “${turn.heard}”` : "**Heard:** (no transcript)",
+    `${tag}**Heard:** “${turn.heard || "…"}”`,
     `**Earshot:** ${turn.said}${turn.interrupted ? " _(interrupted)_" : ""}`,
   ];
-  if (turn.sources.length) lines.push(`Sources: ${turn.sources.join(" ")} (see the briefing in #incidents)`);
+  if (turn.sources.length) lines.push(`-# Sources: ${turn.sources.join(" ")}`);
   return lines.join("\n").slice(0, 2000);
 }
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
-type Handlers = Pick<Pipeline, "ask" | "responderSeen">;
+type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn">;
 
 const ASK = new SlashCommandBuilder()
   .setName("ask")
@@ -152,13 +155,16 @@ export class DiscordBot implements Delivery {
       createAgent: (events) =>
         new LiveAgent(
           live,
-          { ask: async (question) => (await this.handlers?.ask(question, "voice"))?.text ?? "There is no open incident right now." },
+          { ask: async (question) => (await this.handlers?.ask(question, "voice", { voice: true }))?.text ?? "There is no open incident right now." },
           events,
           this.log,
         ),
       greeting: () => tts.speak("Earshot here. Say Earshot when you want me."),
       announce: async (text) => void (await this.postVoiceLog(text)),
-      postTurn: async (turn) => void (await this.postVoiceLog(formatTurn(turn))),
+      postTurn: async (turn) => {
+        const incident = this.handlers?.recordVoiceTurn(turn) ?? null;
+        await this.postVoiceLog(formatTurn(turn, incident));
+      },
       log: this.log,
     });
     return this.room;
@@ -175,10 +181,34 @@ export class DiscordBot implements Delivery {
     if (this.room.speakerCount === 0) this.room.leave();
   }
 
+  /**
+   * Live voice transcripts: posted silently (no notification, so nobody is pinged during an
+   * incident) in the voice log channel, by default the voice channel's own chat. After the
+   * incident, the whole conversation is posted again with the report, in a thread under the
+   * briefing (postInThread), so it is never mixed up with another incident.
+   */
   private async postVoiceLog(content: string): Promise<void> {
     const target = this.voiceLog ?? this.channel;
     if (!target) throw new Error("Discord bot not started");
-    await target.send({ content, allowedMentions: NO_PINGS });
+    await target.send({ content, allowedMentions: NO_PINGS, flags: MessageFlags.SuppressNotifications });
+  }
+
+  async postInThread(messageId: string, threadName: string, messages: (MessageJson | string)[]): Promise<void> {
+    if (!this.channel || !("messages" in this.channel)) throw new Error("Discord bot not started");
+    // A thread started from a message has the same id as the message.
+    const existing = await this.client.channels.fetch(messageId).catch(() => null);
+    let thread: SendableChannels;
+    if (existing?.isThread()) {
+      if (existing.archived) await existing.setArchived(false).catch(() => {});
+      thread = existing;
+    } else {
+      const parent = await this.channel.messages.fetch(messageId);
+      thread = await parent.startThread({ name: threadName, autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek });
+    }
+    for (const m of messages) {
+      const body = typeof m === "string" ? { content: m } : m;
+      await thread.send({ ...body, allowedMentions: NO_PINGS, flags: MessageFlags.SuppressNotifications });
+    }
   }
 
   async post(message: MessageJson): Promise<string> {

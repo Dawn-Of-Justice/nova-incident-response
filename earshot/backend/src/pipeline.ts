@@ -12,11 +12,15 @@ import type { IntakeResult } from "./intake/intake.ts";
 import type { Incident, IncidentStore } from "./intake/store.ts";
 import { formatValue, SIGNALS } from "./evidence/signals.ts";
 import { sayAlertName, sayFor, sayService, saySignal } from "./voice/audio.ts";
+import type { Turn } from "./voice/live.ts";
+import { buildReport, buildTranscript } from "./report.ts";
 
 export interface Delivery {
   /** Posts a new message and returns its id. */
   post(message: MessageJson): Promise<string>;
   edit(messageId: string, message: MessageJson): Promise<void>;
+  /** Posts messages, silently, in a thread under an existing message (started if needed). */
+  postInThread(messageId: string, threadName: string, messages: (MessageJson | string)[]): Promise<void>;
 }
 
 export interface PipelineDeps {
@@ -30,6 +34,12 @@ export interface PipelineDeps {
 export interface AskContext {
   /** Set when the question is a reply to a message: only replies to a briefing count. */
   replyToMessageId?: string;
+  /**
+   * Set for Gemini Live's tool calls. Gemini may fetch facts for talk that is not addressed to
+   * Earshot (and is then muted), so those calls are neither recorded nor counted as follow-ups;
+   * the spoken exchange is recorded by recordVoiceTurn once it actually reaches the room.
+   */
+  voice?: boolean;
 }
 
 export interface Answer {
@@ -44,6 +54,10 @@ export interface Pipeline {
   /** The answer, or null if the question is not about an incident (e.g. a reply to some other message). */
   ask(question: string, userId: string, context?: AskContext): Promise<Answer | null>;
   responderSeen(userId: string, via: "reaction" | "voice", messageId?: string): void;
+  /** The incident a voice conversation is about right now: the most recent open one. */
+  currentIncident(): Incident | null;
+  /** Keeps a spoken exchange against the open incident (for its report); null if none is open. */
+  recordVoiceTurn(turn: Turn): Incident | null;
 }
 
 export function createPipeline(deps: PipelineDeps): Pipeline {
@@ -59,6 +73,19 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
     if (!incident.discordMessageId || !json) return;
     await delivery.edit(incident.discordMessageId, toMessage(incident, JSON.parse(json) as Briefing, alertLink(incident)));
     log("briefing updated", { incidentId: incident.id, status: incident.status });
+  }
+
+  /** After an incident resolves: the report and the whole conversation, in a thread under its briefing. */
+  async function report(incident: Incident): Promise<void> {
+    if (!incident.discordMessageId) return;
+    const json = store.getBriefing(incident.id);
+    const turns = store.turns(incident.id);
+    const name = `Report · #${incident.id} ${incident.alertname} on ${incident.service}`.slice(0, 100);
+    await delivery.postInThread(incident.discordMessageId, name, [
+      buildReport(incident, json ? (JSON.parse(json) as Briefing) : null, turns),
+      ...buildTranscript(turns),
+    ]);
+    log("incident report posted", { incidentId: incident.id, turns: turns.length });
   }
 
   async function brief(incident: Incident): Promise<void> {
@@ -87,7 +114,10 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
   return {
     async onIntake(result) {
       if (result.action === "opened") return brief(result.incident);
-      if (result.action === "resolved") return redraw(result.incident);
+      if (result.action === "resolved") {
+        await redraw(result.incident);
+        await report(store.get(result.incident.id)!);
+      }
     },
 
     async ask(question, userId, context = {}) {
@@ -100,8 +130,11 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       }
       if (!incident) return { text: "There is no open incident right now.", spoken: "There is no open incident right now." };
 
-      store.markFirstFollowup(incident.id, now().toISOString());
-      log("follow-up", { incidentId: incident.id, userId });
+      if (!context.voice) {
+        store.markFirstFollowup(incident.id, now().toISOString());
+        store.addTurn(incident.id, { at: now().toISOString(), kind: "typed", heard: question, said: "", sources: [], interrupted: false });
+        log("follow-up", { incidentId: incident.id, userId });
+      }
 
       const open = store.list().filter((i) => i.status === "firing").length;
       const state =
@@ -140,6 +173,19 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       return { text: toAnswer(lines), spoken: spoken.join(" ") };
     },
 
+    currentIncident() {
+      return store.findLatestOpen();
+    },
+
+    recordVoiceTurn(turn) {
+      const incident = store.findLatestOpen();
+      if (!incident) return null;
+      const at = now().toISOString();
+      store.markFirstFollowup(incident.id, at);
+      store.addTurn(incident.id, { at, kind: "voice", heard: turn.heard, said: turn.said, sources: turn.sources, interrupted: turn.interrupted });
+      return incident;
+    },
+
     responderSeen(userId, via, messageId) {
       const incident = messageId ? store.findByDiscordMessage(messageId) : store.findLatestOpen();
       if (!incident || incident.status !== "firing") return;
@@ -161,6 +207,9 @@ export function logDelivery(log: PipelineDeps["log"]): Delivery {
     },
     async edit(messageId, message) {
       log("would edit Discord message", { id: messageId, title: message.embeds[0]?.title });
+    },
+    async postInThread(messageId, threadName, messages) {
+      log("would post in a thread", { under: messageId, thread: threadName, messages: messages.length });
     },
   };
 }

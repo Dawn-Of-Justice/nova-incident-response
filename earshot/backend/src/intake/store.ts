@@ -76,6 +76,19 @@ CREATE TABLE IF NOT EXISTS incident_alerts (
   updated_at    TEXT NOT NULL,
   PRIMARY KEY (incident_id, fingerprint)
 );
+
+-- What was said about an incident: spoken exchanges with Earshot, and typed questions.
+-- Kept so the report posted after the incident has the whole conversation.
+CREATE TABLE IF NOT EXISTS incident_turns (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  incident_id INTEGER NOT NULL REFERENCES incidents (id),
+  at          TEXT NOT NULL,
+  kind        TEXT NOT NULL CHECK (kind IN ('voice', 'typed')),
+  heard       TEXT NOT NULL,
+  said        TEXT NOT NULL,
+  sources     TEXT NOT NULL,
+  interrupted INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 type Row = Record<string, unknown>;
@@ -112,6 +125,15 @@ function toAlert(row: Row): StoredAlert {
     dashboardUrl: String(row.dashboard_url),
     panelUrl: String(row.panel_url),
   };
+}
+
+export interface StoredTurn {
+  at: string;
+  kind: "voice" | "typed";
+  heard: string;
+  said: string;
+  sources: string[];
+  interrupted: boolean;
 }
 
 export interface NewIncident {
@@ -277,6 +299,23 @@ export class IncidentStore {
         alert.panelURL,
         new Date().toISOString(),
       );
+  }
+
+  addTurn(incidentId: number, turn: StoredTurn): void {
+    this.db
+      .prepare("INSERT INTO incident_turns (incident_id, at, kind, heard, said, sources, interrupted) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(incidentId, turn.at, turn.kind, turn.heard, turn.said, JSON.stringify(turn.sources), turn.interrupted ? 1 : 0);
+  }
+
+  turns(incidentId: number): StoredTurn[] {
+    return (this.db.prepare("SELECT * FROM incident_turns WHERE incident_id = ? ORDER BY at, id").all(incidentId) as Row[]).map((r) => ({
+      at: String(r.at),
+      kind: r.kind as StoredTurn["kind"],
+      heard: String(r.heard),
+      said: String(r.said),
+      sources: JSON.parse(String(r.sources)),
+      interrupted: Number(r.interrupted) === 1,
+    }));
   }
 
   alerts(incidentId: number): StoredAlert[] {

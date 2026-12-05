@@ -35,6 +35,23 @@ const MAX_STEADY = 3;
 
 const tagged = (f: SignalFact) => `${f.text} ${f.tag}`;
 
+/** Signals with no data, said once per cause: six "cannot reach Prometheus" lines become one. */
+function missingLines(missing: SignalFact[]): string[] {
+  const byError = new Map<string, SignalFact[]>();
+  const lines: string[] = [];
+  for (const f of missing) {
+    if (!f.error) {
+      lines.push(f.text);
+      continue;
+    }
+    byError.set(f.error, [...(byError.get(f.error) ?? []), f]);
+  }
+  for (const [error, facts] of byError) {
+    lines.push(facts.length === 1 ? facts[0]!.text : `Could not read ${facts.length} of the signals: ${error}.`);
+  }
+  return lines;
+}
+
 export function fromEvidence(evidence: Evidence, dashboardUrl = ""): Briefing {
   const changed = evidence.signals.filter((s) => s.summary.status === "changed");
   const steady = evidence.signals.filter((s) => s.summary.status === "steady");
@@ -51,7 +68,7 @@ export function fromEvidence(evidence: Evidence, dashboardUrl = ""): Briefing {
 
   const stillOpen = [
     "Past incidents and the current runbook were not consulted: the corpus search is not connected yet.",
-    ...missing.map((s) => s.text),
+    ...missingLines(missing),
     "The cause is not established.",
   ];
 
