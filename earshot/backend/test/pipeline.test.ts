@@ -144,7 +144,7 @@ test("/ask goes to the latest open incident, marks the first follow-up, and is h
   const { store, pipeline, receive, clock } = await setup();
   await pipeline.onIntake(receive("alert-firing.json"));
   clock.t += 30_000;
-  const answer = (await pipeline.ask("is it the workers?", "u1"))!;
+  const answer = (await pipeline.ask("is it the workers?", "u1"))!.text;
 
   assert.match(answer, /^\*\*About incident #1\*\*, CheckoutTimeoutsHigh on checkout-api, firing since 20:44 UTC\./);
   assert.match(answer, /> is it the workers\?/);
@@ -157,16 +157,34 @@ test("/ask goes to the latest open incident, marks the first follow-up, and is h
   assert.equal(store.list()[0]!.firstFollowupAt, new Date(clock.t - 30_000).toISOString(), "only the first counts");
 });
 
+test("the spoken answer is short, has no tags, and names what moved and what did not", async () => {
+  const { pipeline, receive } = await setup();
+  await pipeline.onIntake(receive("alert-firing.json"));
+  const { spoken } = (await pipeline.ask("what's going on?", "u1"))!;
+
+  // The clock is 2 minutes after the alert; the fake stall began 5 minutes before it.
+  assert.equal(
+    spoken,
+    "Incident 1, checkout timeouts on checkout A P I, firing for 2 minutes. " +
+      "Jobs processed by order workers dropped to zero 7 minutes ago. " +
+      "Order queue depth is up from 2 jobs to 2,102 jobs, since 7 minutes ago. " +
+      "Database pool in use is normal. " +
+      "No runbook check yet; details are in the channel.",
+  );
+  // About 15 characters a second for Chirp 3 HD: keep it near 20 seconds at most, not 30+.
+  assert.ok(spoken.length <= 300, `spoken is ${spoken.length} characters`);
+});
+
 test("a reply counts only when it replies to a briefing", async () => {
   const { pipeline, receive } = await setup();
   await pipeline.onIntake(receive("alert-firing.json"));
   assert.equal(await pipeline.ask("hm", "u1", { replyToMessageId: "someone-elses-message" }), null);
-  assert.match((await pipeline.ask("hm", "u1", { replyToMessageId: "msg-1" }))!, /About incident #1/);
+  assert.match((await pipeline.ask("hm", "u1", { replyToMessageId: "msg-1" }))!.text, /About incident #1/);
 });
 
 test("with nothing open, /ask says so", async () => {
   const { pipeline } = await setup();
-  assert.equal(await pipeline.ask("anything?", "u1"), "There is no open incident right now.");
+  assert.equal((await pipeline.ask("anything?", "u1"))!.text, "There is no open incident right now.");
 });
 
 test("the first responder is recorded once, by reaction or voice, only while firing", async () => {

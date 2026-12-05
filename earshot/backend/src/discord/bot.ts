@@ -1,7 +1,8 @@
 // The Discord side (brief B4, B5): posts and edits briefings in the incident channel,
 // answers /ask and replies to a briefing, and notices the first responder (B7).
 //
-// Only allowlisted members may ask; everyone else gets a short refusal (slash command) or is
+// Only on-call engineers (the On-call Engineer role, or ids listed in .env) may ask; everyone
+// else gets a short refusal (slash command) or is
 // ignored (replies). The bot never pings anyone.
 
 import {
@@ -15,9 +16,31 @@ import {
   SlashCommandBuilder,
   type SendableChannels,
 } from "discord.js";
-import type { DiscordConfig } from "../config.ts";
+import { isResponder, type DiscordConfig } from "../config.ts";
 import type { Delivery, Pipeline } from "../pipeline.ts";
+import { voiceQuestion } from "../voice/conversation.ts";
+import type { SpeechToText, TextToSpeech } from "../voice/google.ts";
+import { VoiceSession } from "../voice/session.ts";
+import { LiveAgent, type LiveSettings, type Turn } from "../voice/live.ts";
+import { VoiceRoom } from "../voice/room.ts";
 import type { MessageJson } from "./format.ts";
+
+export interface VoiceProviders {
+  stt: SpeechToText;
+  tts: TextToSpeech;
+  /** "live": always-on via Gemini Live (default). "push": /listen, Speech-to-Text and Text-to-Speech. */
+  mode: "live" | "push";
+  live?: LiveSettings;
+}
+
+function formatTurn(turn: Turn): string {
+  const lines = [
+    turn.heard ? `**Voice** · heard: “${turn.heard}”` : "**Voice**",
+    `**Earshot:** ${turn.said}${turn.interrupted ? " _(interrupted)_" : ""}`,
+  ];
+  if (turn.sources.length) lines.push(`Sources: ${turn.sources.join(" ")} (details in the briefing above)`);
+  return lines.join("\n").slice(0, 2000);
+}
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
 type Handlers = Pick<Pipeline, "ask" | "responderSeen">;
@@ -27,6 +50,10 @@ const ASK = new SlashCommandBuilder()
   .setDescription("Ask Earshot about the open incident")
   .addStringOption((o) => o.setName("question").setDescription("Your question").setRequired(true).setMaxLength(500));
 
+const LISTEN = new SlashCommandBuilder()
+  .setName("listen")
+  .setDescription("Ask Earshot a question out loud in the incident voice channel");
+
 const NO_PINGS = { parse: [] as never[] };
 
 export class DiscordBot implements Delivery {
@@ -34,17 +61,23 @@ export class DiscordBot implements Delivery {
   /** Set after construction: the pipeline needs the bot as its delivery, and the bot needs the pipeline. */
   handlers: Handlers | null = null;
   private channel: SendableChannels | null = null;
-  private readonly allowed: Set<string>;
   private readonly config: DiscordConfig;
   private readonly log: Log;
+  private readonly voice: VoiceProviders | null;
+  private session: VoiceSession | null = null;
+  private room: VoiceRoom | null = null;
+  /** Each /listen gets a number; only the latest question may speak its answer. */
+  private latestQuestion = 0;
 
-  constructor(config: DiscordConfig, log: Log) {
+  constructor(config: DiscordConfig, log: Log, voice: VoiceProviders | null = null) {
     this.config = config;
     this.log = log;
-    this.allowed = new Set(config.allowedUserIds);
+    this.voice = voice;
     this.client = new Client({
       intents: [
         GatewayIntentBits.Guilds,
+        // Who has the on-call role, kept current as roles change (privileged intent, on in the portal).
+        GatewayIntentBits.GuildMembers,
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.MessageContent,
         GatewayIntentBits.GuildMessageReactions,
@@ -57,15 +90,19 @@ export class DiscordBot implements Delivery {
     this.wire();
   }
 
+  /** On call: has the On-call Engineer role (or is listed by id). Reads the member cache. */
   isAllowed(userId: string): boolean {
-    return this.allowed.has(userId);
+    const member = this.client.guilds.cache.get(this.config.guildId)?.members.cache.get(userId);
+    return isResponder(this.config, userId, member?.roles.cache.keys() ?? []);
   }
 
   async start(): Promise<void> {
     // Guild commands appear at once (global ones can take an hour).
     await new REST({ version: "10" })
       .setToken(this.config.token)
-      .put(Routes.applicationGuildCommands(this.config.applicationId, this.config.guildId), { body: [ASK.toJSON()] });
+      .put(Routes.applicationGuildCommands(this.config.applicationId, this.config.guildId), {
+        body: this.voice?.mode === "push" ? [ASK.toJSON(), LISTEN.toJSON()] : [ASK.toJSON()],
+      });
 
     const ready = new Promise<void>((resolve) => this.client.once(Events.ClientReady, () => resolve()));
     await this.client.login(this.config.token);
@@ -74,11 +111,63 @@ export class DiscordBot implements Delivery {
     const channel = await this.client.channels.fetch(this.config.incidentChannelId);
     if (!channel?.isSendable()) throw new Error(`Cannot post in channel ${this.config.incidentChannelId}`);
     this.channel = channel;
-    this.log("discord ready", { bot: this.client.user?.tag, channel: this.config.incidentChannelId });
+    this.log("discord ready", { bot: this.client.user?.tag, channel: this.config.incidentChannelId, voice: this.voice?.mode ?? "off" });
+
+    // Load every member once, so role checks are instant; role changes then arrive as events.
+    const guild = await this.client.guilds.fetch(this.config.guildId);
+    await guild.members.fetch();
+    if (this.config.oncallRoleId && !guild.roles.cache.has(this.config.oncallRoleId)) {
+      this.log("discord: the on-call role was not found in the server", { roleId: this.config.oncallRoleId });
+    }
+
+    // Responders already in the voice channel when Earshot starts: join them now.
+    if (this.voice?.mode === "live") {
+      for (const state of guild.voiceStates.cache.values()) {
+        if (state.channelId === this.config.voiceChannelId && this.isAllowed(state.id)) this.speakerJoined(state.id);
+      }
+    }
   }
 
   async stop(): Promise<void> {
+    this.session?.leave();
+    this.room?.leave();
     await this.client.destroy();
+  }
+
+  private voiceRoom(): VoiceRoom | null {
+    if (this.room) return this.room;
+    const live = this.voice?.live;
+    const guild = this.client.guilds.cache.get(this.config.guildId);
+    if (!live || !guild || !this.voice) return null;
+    const tts = this.voice.tts;
+    this.room = new VoiceRoom({
+      guildId: guild.id,
+      channelId: this.config.voiceChannelId,
+      adapterCreator: guild.voiceAdapterCreator,
+      createAgent: (events) =>
+        new LiveAgent(
+          live,
+          { ask: async (question) => (await this.handlers?.ask(question, "voice"))?.text ?? "There is no open incident right now." },
+          events,
+          this.log,
+        ),
+      greeting: () => tts.speak("Earshot here. Say Earshot when you want me."),
+      announce: async (text) => void (await this.post({ content: text, embeds: [], allowedMentions: NO_PINGS })),
+      postTurn: async (turn) => void (await this.post({ content: formatTurn(turn), embeds: [], allowedMentions: NO_PINGS })),
+      log: this.log,
+    });
+    return this.room;
+  }
+
+  private speakerJoined(userId: string): void {
+    const room = this.voiceRoom();
+    room?.addSpeaker(userId).catch((err) => this.log("voice: could not start", { error: err instanceof Error ? err.message : String(err) }));
+  }
+
+  private speakerLeft(userId: string): void {
+    if (!this.room) return;
+    this.room.removeSpeaker(userId);
+    if (this.room.speakerCount === 0) this.room.leave();
   }
 
   async post(message: MessageJson): Promise<string> {
@@ -98,15 +187,60 @@ export class DiscordBot implements Delivery {
       this.log(`discord ${where} failed`, { error: err instanceof Error ? err.message : String(err) });
 
     this.client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.isChatInputCommand() || interaction.commandName !== "listen") return;
+      (async () => {
+        const ephemeral = (content: string) => interaction.reply({ content, flags: MessageFlags.Ephemeral });
+        if (!this.isAllowed(interaction.user.id)) return void (await ephemeral("Only on-call engineers (the On-call Engineer role) can ask Earshot."));
+        if (!this.voice || this.voice.mode !== "push" || !interaction.guild) return void (await ephemeral("Voice is not set up for /listen on this Earshot."));
+
+        const inChannel = interaction.guild.voiceStates.cache.get(interaction.user.id)?.channelId;
+        if (inChannel !== this.config.voiceChannelId) {
+          return void (await ephemeral(`Join the <#${this.config.voiceChannelId}> voice channel first, then run /listen.`));
+        }
+
+        this.session ??= new VoiceSession(
+          { guildId: interaction.guild.id, channelId: this.config.voiceChannelId, adapterCreator: interaction.guild.voiceAdapterCreator },
+          this.log,
+        );
+        const session = this.session;
+        if (session.isPlaying) session.stop(); // a new question interrupts the answer at once
+        if (session.isListening) return void (await ephemeral("I'm already listening to a question. One at a time."));
+
+        const who = interaction.member && "displayName" in interaction.member ? interaction.member.displayName : interaction.user.username;
+        const mine = ++this.latestQuestion;
+        await interaction.reply({ content: `**${who} is asking by voice.** Joining…`, allowedMentions: NO_PINGS });
+        const outcome = await voiceQuestion({
+          join: () => session.join(),
+          listen: () => session.listen(interaction.user.id),
+          stt: this.voice.stt,
+          tts: this.voice.tts,
+          ask: async (question) => (await this.handlers?.ask(question, interaction.user.id)) ?? null,
+          // A newer /listen wins: an older answer that finishes late stays text-only.
+          play: async (ogg) => {
+            if (mine === this.latestQuestion) await session.play(ogg);
+            else this.log("voice: skipped a stale answer", { question: mine, latest: this.latestQuestion });
+          },
+          status: async (text) => void (await interaction.editReply({ content: `**${who} is asking by voice.** ${text}`, allowedMentions: NO_PINGS })),
+          postAnswer: async (text) => void (await interaction.followUp({ content: text, allowedMentions: NO_PINGS })),
+          log: this.log,
+        });
+        this.log("voice question", { userId: interaction.user.id, outcome });
+      })().catch(async (err) => {
+        fail("/listen")(err);
+        await interaction.editReply({ content: `Voice question failed: ${err instanceof Error ? err.message : err}` }).catch(() => {});
+      });
+    });
+
+    this.client.on(Events.InteractionCreate, (interaction) => {
       if (!interaction.isChatInputCommand() || interaction.commandName !== "ask") return;
       (async () => {
         if (!this.isAllowed(interaction.user.id)) {
-          await interaction.reply({ content: "Only allowlisted responders can ask Earshot.", flags: MessageFlags.Ephemeral });
+          await interaction.reply({ content: "Only on-call engineers (the On-call Engineer role) can ask Earshot.", flags: MessageFlags.Ephemeral });
           return;
         }
         await interaction.deferReply(); // answers can take longer than Discord's 3-second window
         const question = interaction.options.getString("question", true);
-        const answer = (await this.handlers?.ask(question, interaction.user.id)) ?? "Earshot is starting up; try again in a moment.";
+        const answer = (await this.handlers?.ask(question, interaction.user.id))?.text ?? "Earshot is starting up; try again in a moment.";
         await interaction.editReply({ content: answer, allowedMentions: NO_PINGS });
       })().catch(fail("/ask"));
     });
@@ -119,7 +253,7 @@ export class DiscordBot implements Delivery {
         const answer = await this.handlers?.ask(message.content, message.author.id, {
           replyToMessageId: message.reference!.messageId!,
         });
-        if (answer) await message.reply({ content: answer, allowedMentions: NO_PINGS });
+        if (answer) await message.reply({ content: answer.text, allowedMentions: NO_PINGS });
       })().catch(fail("reply"));
     });
 
@@ -129,12 +263,27 @@ export class DiscordBot implements Delivery {
       this.handlers?.responderSeen(user.id, "reaction", reaction.message.id);
     });
 
-    // ... or joins the incident voice channel.
+    // ... or joins the incident voice channel. In live mode, joining also brings Earshot in to
+    // listen, and the last allowlisted responder leaving sends it away.
     this.client.on(Events.VoiceStateUpdate, (before, after) => {
       const userId = after.id;
-      if (after.channelId !== this.config.voiceChannelId || before.channelId === after.channelId) return;
-      if (!this.isAllowed(userId) || after.member?.user.bot) return;
-      this.handlers?.responderSeen(userId, "voice");
+      if (before.channelId === after.channelId || !this.isAllowed(userId) || after.member?.user.bot) return;
+      const voiceId = this.config.voiceChannelId;
+      if (after.channelId === voiceId) {
+        this.handlers?.responderSeen(userId, "voice");
+        if (this.voice?.mode === "live") this.speakerJoined(userId);
+      } else if (before.channelId === voiceId && this.voice?.mode === "live") {
+        this.speakerLeft(userId);
+      }
+    });
+
+    // Someone gets or loses the on-call role while sitting in the voice channel.
+    this.client.on(Events.GuildMemberUpdate, (before, after) => {
+      if (this.voice?.mode !== "live" || after.voice.channelId !== this.config.voiceChannelId || after.user.bot) return;
+      const was = isResponder(this.config, after.id, before.roles.cache.keys());
+      const now = isResponder(this.config, after.id, after.roles.cache.keys());
+      if (!was && now) this.speakerJoined(after.id);
+      if (was && !now) this.speakerLeft(after.id);
     });
 
     this.client.on(Events.Error, fail("client"));

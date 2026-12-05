@@ -2,11 +2,13 @@
 // Without Discord settings it still runs, and prints the briefings it would post.
 
 import { loadConfig } from "./config.ts";
-import { DiscordBot } from "./discord/bot.ts";
+import { DiscordBot, type VoiceProviders } from "./discord/bot.ts";
 import { createPrometheusClient } from "./evidence/prometheus.ts";
 import { createEarshotServer } from "./http/server.ts";
 import { IncidentStore } from "./intake/store.ts";
 import { createPipeline, logDelivery } from "./pipeline.ts";
+import { createGoogleSpeech, DEFAULT_PHRASES } from "./voice/google.ts";
+import { speechConfigFrom } from "./voice/settings.ts";
 
 function log(message: string, fields: Record<string, unknown> = {}): void {
   console.log(JSON.stringify({ at: new Date().toISOString(), message, ...fields }));
@@ -16,7 +18,29 @@ const config = loadConfig();
 const store = new IncidentStore(config.dbPath);
 const prometheus = createPrometheusClient(config.prometheusUrl);
 
-const bot = config.discord ? new DiscordBot(config.discord, log) : null;
+// Voice needs Google (speech, and Gemini Live for always-on), which needs the project id.
+// VOICE_MODE: "live" (default) joins the voice channel with responders and talks via Gemini
+// Live; "push" offers /listen instead; "off" disables voice.
+let voice: VoiceProviders | null = null;
+const voiceMode = (process.env.VOICE_MODE || "live") as "live" | "push" | "off";
+if (config.discord && process.env.GCP_PROJECT_ID && voiceMode !== "off") {
+  const { stt, tts } = createGoogleSpeech({ ...speechConfigFrom(process.env), phrases: DEFAULT_PHRASES });
+  voice = {
+    stt,
+    tts,
+    mode: voiceMode,
+    live: {
+      project: process.env.GCP_PROJECT_ID,
+      location: process.env.LIVE_LOCATION || "us-central1",
+      model: process.env.LIVE_MODEL || "gemini-3.8-live",
+      voiceName: process.env.LIVE_VOICE || "Kore",
+    },
+  };
+} else if (config.discord) {
+  log("voice off", { reason: voiceMode === "off" ? "VOICE_MODE=off" : "set GCP_PROJECT_ID to enable voice" });
+}
+
+const bot = config.discord ? new DiscordBot(config.discord, log, voice) : null;
 const pipeline = createPipeline({ store, prometheus, delivery: bot ?? logDelivery(log), log });
 if (bot) {
   bot.handlers = pipeline;

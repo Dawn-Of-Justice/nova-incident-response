@@ -10,6 +10,8 @@ import type { PrometheusClient } from "./evidence/prometheus.ts";
 import { hhmm } from "./evidence/summarise.ts";
 import type { IntakeResult } from "./intake/intake.ts";
 import type { Incident, IncidentStore } from "./intake/store.ts";
+import { formatValue, SIGNALS } from "./evidence/signals.ts";
+import { sayAlertName, sayFor, sayService, saySignal } from "./voice/audio.ts";
 
 export interface Delivery {
   /** Posts a new message and returns its id. */
@@ -30,10 +32,17 @@ export interface AskContext {
   replyToMessageId?: string;
 }
 
+export interface Answer {
+  /** Posted in the channel, with sources */
+  text: string;
+  /** Read aloud: short, no tags, names said the way people say them */
+  spoken: string;
+}
+
 export interface Pipeline {
   onIntake(result: IntakeResult): Promise<void>;
-  /** The answer text, or null if the question is not about an incident (e.g. a reply to some other message). */
-  ask(question: string, userId: string, context?: AskContext): Promise<string | null>;
+  /** The answer, or null if the question is not about an incident (e.g. a reply to some other message). */
+  ask(question: string, userId: string, context?: AskContext): Promise<Answer | null>;
   responderSeen(userId: string, via: "reaction" | "voice", messageId?: string): void;
 }
 
@@ -89,7 +98,7 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       } else {
         incident = store.findLatestOpen();
       }
-      if (!incident) return "There is no open incident right now.";
+      if (!incident) return { text: "There is no open incident right now.", spoken: "There is no open incident right now." };
 
       store.markFirstFollowup(incident.id, now().toISOString());
       log("follow-up", { incidentId: incident.id, userId });
@@ -106,14 +115,29 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         `> ${question.replace(/\n/g, " ")}`,
         "I can't answer from past incidents or runbooks yet: the corpus search is not connected. Here is what the signals show now:",
       ];
+      // Spoken: about 15 seconds. Who and how long, at most two things that moved, one that
+      // did not (that is what rules causes out), and where the rest is.
+      const nowS = now().getTime() / 1000;
+      const spokenState =
+        incident.status === "resolved" ? "now resolved" : `firing for ${sayFor(Date.parse(incident.startedAt) / 1000, nowS)}`;
+      const spoken = [`Incident ${incident.id}, ${sayAlertName(incident.alertname)} on ${sayService(incident.service)}, ${spokenState}.`];
       try {
         const evidence = await gatherEvidence({ incident, alerts: store.alerts(incident.id), prometheus, nowMs: now().getTime() });
         lines.push(...evidence.signals.map((s) => `• ${s.text} ${s.tag}`));
         if (evidence.sequence) lines.push(evidence.sequence);
+        const say = (id: string) => SIGNALS.find((spec) => spec.id === id)!;
+        const moved = evidence.signals.filter((s) => s.summary.status === "changed").slice(0, 2);
+        const steady = evidence.signals.find((s) => s.summary.status === "steady");
+        for (const s of [...moved, ...(steady ? [steady] : [])]) {
+          const spec = say(s.id);
+          spoken.push(saySignal(spec.label, s.summary, (v) => formatValue(v, spec.unit), nowS));
+        }
       } catch (err) {
         lines.push(`Could not read the signals: ${err instanceof Error ? err.message : err}`);
+        spoken.push("I could not read the signals.");
       }
-      return toAnswer(lines);
+      spoken.push("No runbook check yet; details are in the channel.");
+      return { text: toAnswer(lines), spoken: spoken.join(" ") };
     },
 
     responderSeen(userId, via, messageId) {

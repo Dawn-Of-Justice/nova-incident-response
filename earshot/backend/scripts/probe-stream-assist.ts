@@ -47,7 +47,9 @@ const token = (await client.getAccessToken()).token;
 const info = (await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${token}`)
   .then((r) => r.json())
   .catch(() => ({}))) as { email?: string };
-const identity = info.email ?? "(unknown: Google did not say)";
+// Borrowed (impersonated) tokens carry no email; the target is in the client instead.
+const target = (client as { targetPrincipal?: string }).targetPrincipal;
+const identity = info.email ?? target ?? "(unknown: Google did not say)";
 const isServiceAccount = identity.endsWith(".gserviceaccount.com");
 
 console.log("== Who is calling (Q1)");

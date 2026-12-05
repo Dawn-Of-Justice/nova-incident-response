@@ -8,7 +8,18 @@ export interface DiscordConfig {
   guildId: string;
   incidentChannelId: string;
   voiceChannelId: string;
+  /** Members with this role are on call: Earshot listens to them and answers them (brief B5). */
+  oncallRoleId: string | null;
+  /** Extra people allowed by user id, on top of the role. */
   allowedUserIds: string[];
+}
+
+/** Is this person someone Earshot listens to? The on-call role, or listed by id. */
+export function isResponder(config: Pick<DiscordConfig, "oncallRoleId" | "allowedUserIds">, userId: string, roleIds: Iterable<string>): boolean {
+  if (config.allowedUserIds.includes(userId)) return true;
+  if (!config.oncallRoleId) return false;
+  for (const id of roleIds) if (id === config.oncallRoleId) return true;
+  return false;
 }
 
 export interface Config {
@@ -42,20 +53,25 @@ const DISCORD_KEYS = [
   "DISCORD_GUILD_ID",
   "DISCORD_INCIDENT_CHANNEL_ID",
   "DISCORD_VOICE_CHANNEL_ID",
-  "DISCORD_ALLOWED_USER_IDS",
 ] as const;
 
 function discord(env: NodeJS.ProcessEnv): DiscordConfig | null {
   const missing = DISCORD_KEYS.filter((k) => !env[k]);
   if (missing.length === DISCORD_KEYS.length) return null;
   if (missing.length > 0) throw new Error(`Discord is half configured; missing ${missing.join(", ")}`);
+  const oncallRoleId = env.DISCORD_ONCALL_ROLE_ID?.trim() || null;
+  const allowedUserIds = (env.DISCORD_ALLOWED_USER_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!oncallRoleId && allowedUserIds.length === 0) {
+    throw new Error("Set DISCORD_ONCALL_ROLE_ID (or DISCORD_ALLOWED_USER_IDS): Earshot needs to know who is on call");
+  }
   return {
     applicationId: env.DISCORD_APPLICATION_ID!,
     token: env.DISCORD_BOT_TOKEN!,
     guildId: env.DISCORD_GUILD_ID!,
     incidentChannelId: env.DISCORD_INCIDENT_CHANNEL_ID!,
     voiceChannelId: env.DISCORD_VOICE_CHANNEL_ID!,
-    allowedUserIds: env.DISCORD_ALLOWED_USER_IDS!.split(",").map((s) => s.trim()).filter(Boolean),
+    oncallRoleId,
+    allowedUserIds,
   };
 }
 
