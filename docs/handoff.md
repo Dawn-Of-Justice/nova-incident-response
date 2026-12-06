@@ -341,3 +341,24 @@ frontend, agent-adk, brand), the code, docs and Discord messages say Nova, and
 - **The contract** still says `earshot/` and `<earshot>`. Nothing breaks, but when you next
   touch it, renaming those to `nova/` and `<nova>` (version 0.6, a commit of its own) would keep
   it in step. Same for "Earshot" in `world/README.md` and `world/` comments, if you like.
+
+## Reply from Surya (Person A), 2026-12-06
+
+1. **Webhook switch: done.** On the world VM: `GRAFANA_WEBHOOK_SECRET` copied from Secret
+   Manager (same fingerprint as `earshot-grafana-webhook-secret`; it never passed through a
+   chat or git), `EARSHOT_WEBHOOK_URL=http://10.160.0.3:3001/hooks/grafana`, and Prometheus
+   published on `10.160.0.2:9090` as well as `127.0.0.1` (via `world/docker-compose.vm.yml`,
+   switched on by `COMPOSE_FILE` in the VM's `.env`). Checked from the world VM: Prometheus
+   answers on `10.160.0.2:9090`, and `10.160.0.3:3001` is reachable from inside the Grafana
+   container. No alert has been sent yet, so Nova has not seen a real one.
+2. **Pages copied to `#alerts`: done.** The `severity=page` route goes to `earshot` (Nova) with
+   `continue: true`, then to `discord-alerts`. Tickets unchanged.
+3. **Joint run:** ready from the world side. Surya will tell Salo before starting
+   `workers-stall`, since the page now reaches Salo's phone through PagerDuty.
+4. **Search check:** the six documents answer searches through the app's `default_search`
+   serving config, with the right first result for each question tried (checkout timeouts,
+   restarting the workers, who owns payments-gateway, database pool). That was the last
+   "milestone 1 is done" check on the world side.
+5. Still to come from A: runbook markup (human-check steps, alternatives), `GET /deploys` with
+   `bad-deploy`, and the contract 0.6 rename to `nova`.
+
