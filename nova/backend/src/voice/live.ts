@@ -80,6 +80,8 @@ export interface LiveTools {
   runbook?(action: RunbookAction): Promise<{ active: boolean; response: Record<string, unknown>; source?: string }>;
   /** Posts what is better read than heard (links, the full answer with sources) in the chat; returns a note for Nova. */
   share?(what: ShareKind, question: string, speaker: string | null): Promise<string>;
+  /** Drafts a change request and posts it for a second engineer's approval; returns what to say. */
+  raiseChange?(request: string, speaker: string | null): Promise<string>;
 }
 
 export const SHARE_KINDS = ["links", "details"] as const;
@@ -99,6 +101,7 @@ What to say:
 - Never guess a cause. Say what the evidence establishes and what is still open.
 - Name sources by kind ("the alert", "the metrics"). Never read out tags like [Signal 1]; the full answer with sources is posted in the channel.
 - Never read out links, URLs, IDs, commands, queries or long numbers: they are useless when heard. When someone asks for a link (the alert, the dashboard, the runbook, a past incident), call share_in_chat with what "links". When someone asks for the details, the sources or "send me that", call share_in_chat with what "details" and their question. Then say in one short sentence that you posted it in the chat.
+- When someone asks you to raise or open a change request (a CR), or asks for a change such as a rollback "as a CR", call raise_change_request with what they want changed. Then say in one sentence that it is posted for a second engineer to approve. Never claim a change was made: people make changes, you only draft the request.
 - Say times as how long ago ("eight minutes ago") or how long ("for five minutes"), never as clock times or time zones.
 - For what the runbook says to check first, get_incident_status has it. To go through the runbook step by step, use runbook_step (below).
 - Be brief and calm, like a colleague: one to three short sentences. Say service names the way people do ("checkout API").
@@ -122,6 +125,16 @@ const TOOLS: LiveConnectConfig["tools"] = [
           type: "object",
           properties: { question: { type: "string", description: "The question being asked, in the asker's words" } },
           required: ["question"],
+        },
+      },
+      {
+        name: "raise_change_request",
+        description:
+          "Drafts a change request (CR) for a change the engineer asks for (a rollback, a config change, a fix) from the incident's evidence, and posts it in #incidents. A second on-call engineer must approve it; then it is filed on TinkerCart's GitHub. You never make the change yourself.",
+        parametersJsonSchema: {
+          type: "object",
+          properties: { request: { type: "string", description: "The change they asked for, in their words" } },
+          required: ["request"],
         },
       },
       {
@@ -555,6 +568,29 @@ export class LiveAgent {
     }
   }
 
+  /** raise_change_request posts a CR in Discord: only for talk addressed to Nova, like share_in_chat. */
+  private async changeCall(call: { id?: string; name?: string; args?: Record<string, unknown> }) {
+    const request = typeof call.args?.request === "string" ? call.args.request.trim() : "";
+    if (!this.tools.raiseChange) return { id: call.id, name: call.name, response: { error: "change requests are not set up" } };
+    if (!request) return { id: call.id, name: call.name, response: { error: "say what should change" } };
+    if (this.addressing) {
+      const giveUp = Date.now() + DECIDE_WAIT_MS;
+      while (!this.turn.heard.trim() && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 25));
+      if (saysNova(request)) this.turn.named = true;
+      if (!this.turn.heard.trim() || !this.addressed()) {
+        this.refusedTurn = true;
+        return { id: call.id, name: call.name, response: { raised: false, note: "That was not said to you. Raise nothing and stay silent." } };
+      }
+    }
+    try {
+      const note = await this.tools.raiseChange(request, this.turn.speaker);
+      this.log("live: change request raised");
+      return { id: call.id, name: call.name, response: { raised: true, note: `${note} Tell them briefly; do not read out the link.` } };
+    } catch (err) {
+      return { id: call.id, name: call.name, response: { raised: false, error: err instanceof Error ? err.message : String(err) } };
+    }
+  }
+
   private async runbookAllowed(action: RunbookAction): Promise<boolean> {
     if (!this.addressing) return true;
     const giveUp = Date.now() + DECIDE_WAIT_MS;
@@ -603,6 +639,7 @@ export class LiveAgent {
       calls.map(async (call) => {
         if (call.name === "runbook_step") return this.runbookCall(call);
         if (call.name === "share_in_chat") return this.shareCall(call);
+        if (call.name === "raise_change_request") return this.changeCall(call);
         if (call.name !== "get_incident_status") {
           return { id: call.id, name: call.name, response: { error: `unknown tool ${call.name}` } };
         }

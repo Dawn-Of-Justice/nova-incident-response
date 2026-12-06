@@ -12,6 +12,7 @@ import { createPipeline, logDelivery } from "./pipeline.ts";
 import { createAgent } from "./agent/agent.ts";
 import { createCorpus } from "./agent/corpus.ts";
 import { createPagerDuty } from "./paging/pagerduty.ts";
+import { createGitHubApp } from "./changes/github.ts";
 import { createEnterprise } from "./agent/enterprise.ts";
 import { createGeminiModel, createPostmortem, DEFAULT_LOCATION, DEFAULT_MODEL } from "./agent/postmortem.ts";
 import { createGoogleSpeech, DEFAULT_PHRASES } from "./voice/google.ts";
@@ -82,13 +83,22 @@ log(agent ? `briefing agent on (path ${env.AGENT_PATH === "2" && env.GE_AGENT_ID
 
 // The postmortem draft after resolve: follow-ups from a flash model on Vertex (needs the project id),
 // runbook status and owners from the corpus index. Either missing is said in the draft, never fatal.
+const flash = env.GCP_PROJECT_ID
+  ? createGeminiModel({ project: env.GCP_PROJECT_ID, location: env.POSTMORTEM_LOCATION || DEFAULT_LOCATION, model: env.POSTMORTEM_MODEL || DEFAULT_MODEL })
+  : undefined;
 const postmortem = createPostmortem({
-  ...(env.GCP_PROJECT_ID
-    ? { model: createGeminiModel({ project: env.GCP_PROJECT_ID, location: env.POSTMORTEM_LOCATION || DEFAULT_LOCATION, model: env.POSTMORTEM_MODEL || DEFAULT_MODEL }) }
-    : {}),
+  ...(flash ? { model: flash } : {}),
   ...(corpus ? { corpus } : {}),
   log,
 });
+
+// Change requests: drafted with the same flash model, filed on TinkerCart's repository through
+// the "tinkerbotics-nova" GitHub App (docs/github-app.md) once a second engineer approves.
+const github =
+  env.GITHUB_APP_ID && env.GITHUB_APP_INSTALLATION_ID && env.GITHUB_APP_PRIVATE_KEY && env.GITHUB_REPOSITORY
+    ? createGitHubApp({ appId: env.GITHUB_APP_ID, installationId: env.GITHUB_APP_INSTALLATION_ID, privateKey: env.GITHUB_APP_PRIVATE_KEY, repository: env.GITHUB_REPOSITORY })
+    : undefined;
+log(github ? "change requests file on GitHub" : "change requests are not filed: set the GITHUB_APP_* settings", github ? { repository: github.repository } : {});
 
 // Paging the on-call engineer through PagerDuty (Events API v2): on whenever the integration key
 // is set. The page links to the Discord bridge, so it needs the Discord ids.
@@ -110,6 +120,7 @@ const pipeline = createPipeline({
   ...(agent ? { agent } : {}),
   ...(corpus ? { corpus } : {}),
   ...(pager ? { pager } : {}),
+  changes: { ...(flash ? { model: flash } : {}), ...(github ? { github } : {}), allowSelfApprove: env.CR_ALLOW_SELF_APPROVE === "1" },
 });
 if (bot) {
   bot.handlers = pipeline;

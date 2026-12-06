@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AlertStatus, GrafanaAlert } from "./grafana.ts";
+import type { ChangeRequest, CrDraft, CrStatus } from "../changes/cr.ts";
 
 export type IncidentStatus = "firing" | "resolved";
 
@@ -126,6 +127,22 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_active_per_kind
   ON jobs (incident_id, kind) WHERE state IN ('pending', 'running');
 CREATE INDEX IF NOT EXISTS jobs_due ON jobs (state, next_at);
+
+-- Change requests Nova drafted (see changes/cr.ts): approved by a second on-call engineer, then
+-- filed as an issue on TinkerCart's repository.
+CREATE TABLE IF NOT EXISTS change_requests (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  incident_id  INTEGER REFERENCES incidents (id),
+  requested_by TEXT NOT NULL,
+  request      TEXT NOT NULL,
+  draft        TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'filed', 'failed')),
+  decided_by   TEXT,
+  decided_at   TEXT,
+  issue_url    TEXT,
+  message_id   TEXT,
+  created_at   TEXT NOT NULL
+);
 `;
 
 // Briefing before consult before resolve: a job waits while an earlier step of the same incident
@@ -153,6 +170,22 @@ function toIncident(row: Row): Incident {
     firstResponderSeenAt: (row.first_responder_seen_at as string | null) ?? null,
     firstFollowupAt: (row.first_followup_at as string | null) ?? null,
     reportPostedAt: (row.report_posted_at as string | null) ?? null,
+  };
+}
+
+function toChangeRequest(row: Row): ChangeRequest {
+  return {
+    id: Number(row.id),
+    incidentId: row.incident_id === null ? null : Number(row.incident_id),
+    requestedBy: String(row.requested_by),
+    request: String(row.request),
+    draft: JSON.parse(String(row.draft)) as CrDraft,
+    status: row.status as CrStatus,
+    decidedBy: (row.decided_by as string | null) ?? null,
+    decidedAt: (row.decided_at as string | null) ?? null,
+    issueUrl: (row.issue_url as string | null) ?? null,
+    messageId: (row.message_id as string | null) ?? null,
+    createdAt: String(row.created_at),
   };
 }
 
@@ -281,6 +314,39 @@ export class IncidentStore {
         "UPDATE incidents SET discord_message_id = ?, briefing_posted_at = COALESCE(briefing_posted_at, ?), updated_at = ? WHERE id = ?",
       )
       .run(messageId, postedAt, new Date().toISOString(), id);
+  }
+
+  // --- Change requests ------------------------------------------------------------------------
+
+  addChangeRequest(cr: { incidentId: number | null; requestedBy: string; request: string; draft: CrDraft; at: string }): ChangeRequest {
+    const r = this.db
+      .prepare("INSERT INTO change_requests (incident_id, requested_by, request, draft, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)")
+      .run(cr.incidentId, cr.requestedBy, cr.request, JSON.stringify(cr.draft), cr.at);
+    return this.changeRequest(Number(r.lastInsertRowid))!;
+  }
+
+  changeRequest(id: number): ChangeRequest | null {
+    const row = this.db.prepare("SELECT * FROM change_requests WHERE id = ?").get(id) as Row | undefined;
+    return row ? toChangeRequest(row) : null;
+  }
+
+  changeRequests(incidentId?: number): ChangeRequest[] {
+    const rows = incidentId === undefined
+      ? this.db.prepare("SELECT * FROM change_requests ORDER BY id").all()
+      : this.db.prepare("SELECT * FROM change_requests WHERE incident_id = ? ORDER BY id").all(incidentId);
+    return (rows as Row[]).map(toChangeRequest);
+  }
+
+  /** Moves a pending CR to a decision; false if someone else decided it first. */
+  decideChangeRequest(id: number, status: "approved" | "rejected", by: string, at: string): boolean {
+    const r = this.db.prepare("UPDATE change_requests SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'").run(status, by, at, id);
+    return Number(r.changes) > 0;
+  }
+
+  updateChangeRequest(id: number, fields: { status?: CrStatus; issueUrl?: string; messageId?: string }): void {
+    if (fields.status) this.db.prepare("UPDATE change_requests SET status = ? WHERE id = ?").run(fields.status, id);
+    if (fields.issueUrl) this.db.prepare("UPDATE change_requests SET issue_url = ? WHERE id = ?").run(fields.issueUrl, id);
+    if (fields.messageId) this.db.prepare("UPDATE change_requests SET message_id = ? WHERE id = ?").run(fields.messageId, id);
   }
 
   markReportPosted(id: number, at: string): void {

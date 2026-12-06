@@ -6,6 +6,9 @@
 // ignored (replies). The bot never pings anyone.
 
 import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   Client,
   Events,
   GatewayIntentBits,
@@ -27,6 +30,8 @@ import { LiveAgent, type LiveSettings, type ShareKind, type Turn } from "../voic
 import { forVoice } from "../voice/audio.ts";
 import { VoiceRoom } from "../voice/room.ts";
 import type { MessageJson } from "./format.ts";
+import type { ChangeRequest } from "../changes/cr.ts";
+import { linkSettingsFrom } from "../links.ts";
 
 export interface VoiceProviders {
   stt: SpeechToText;
@@ -47,18 +52,25 @@ function formatTurn(turn: Turn, incident: Incident | null): string {
 }
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
-type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident" | "links">;
+type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident" | "links" | "raiseChange" | "decideChange">;
 
 const ASK = new SlashCommandBuilder()
   .setName("ask")
   .setDescription("Ask Nova about the open incident")
   .addStringOption((o) => o.setName("question").setDescription("Your question").setRequired(true).setMaxLength(500));
 
+const CR = new SlashCommandBuilder()
+  .setName("cr")
+  .setDescription("Raise a change request: Nova drafts it, a second on-call engineer approves it")
+  .addStringOption((o) => o.setName("change").setDescription("What should change, e.g. roll back checkout-api to v41").setRequired(true).setMaxLength(500));
+
 const LISTEN = new SlashCommandBuilder()
   .setName("listen")
   .setDescription("Ask Nova a question out loud in the incident voice channel");
 
 const NO_PINGS = { parse: [] as never[] };
+/** A typed request for a change request: "Nova, raise a CR to roll back checkout-api". */
+export const WANTS_CR = /\b(?:raise|open|create|file|make|draft)\b[^.?!]{0,20}?\b(?:cr|change request)\b[\s:,-]*(?:to |for )?/i;
 /** A message that starts by calling Nova by name ("Nova, ...", "hey nova", "Nova:"). */
 export const TEXT_NAME = /^\s*(?:hey\s+|hi\s+|ok\s+)?(?:nova|nova)\b[\s,:!?.-]*/i;
 /** A typed question asking for links, answered with the real ones. */
@@ -117,7 +129,7 @@ export class DiscordBot implements Delivery {
     await new REST({ version: "10" })
       .setToken(this.config.token)
       .put(Routes.applicationGuildCommands(this.config.applicationId, this.config.guildId), {
-        body: this.voice?.mode === "push" ? [ASK.toJSON(), LISTEN.toJSON()] : [ASK.toJSON()],
+        body: this.voice?.mode === "push" ? [ASK.toJSON(), CR.toJSON(), LISTEN.toJSON()] : [ASK.toJSON(), CR.toJSON()],
       });
 
     const ready = new Promise<void>((resolve) => this.client.once(Events.ClientReady, () => resolve()));
@@ -175,6 +187,7 @@ export class DiscordBot implements Delivery {
               return text ? forVoice(text, Date.now() / 1000) : "There is no open incident right now.";
             },
             share: (what, question, speaker) => this.shareInChat(what, question, speaker),
+            raiseChange: (request, speaker) => this.raiseChange(request, speaker ?? "voice"),
             runbook: async (action) => {
               const r = await this.handlers?.runbook(action, "voice", { voice: true });
               return r
@@ -267,6 +280,24 @@ export class DiscordBot implements Delivery {
       ? [`• Nova's briefing: <https://discord.com/channels/${this.config.guildId}/${this.config.incidentChannelId}/${incident.discordMessageId}>`]
       : [];
     return [`**Links for incident #${incident.id}**, ${incident.alertname} on ${incident.service}${who}`, ...briefing, ...lines].join("\n");
+  }
+
+  // --- Change requests ------------------------------------------------------------------------
+
+  /** Raises a CR and posts its card in the incident channel; returns what to tell the requester. */
+  async raiseChange(request: string, userId: string): Promise<string> {
+    if (!this.handlers || !this.channel) return "Nova is starting up; try again in a moment.";
+    const { cr, incident } = await this.handlers.raiseChange(request, userId);
+    const message = await this.channel.send({ ...crCard(cr, incident?.id ?? null), allowedMentions: NO_PINGS });
+    return `CR-${cr.id} is drafted and posted for approval: ${message.url}. A second on-call engineer approves it; then Nova files it on GitHub.`;
+  }
+
+  private crLinks(incidentMessageId: string | null) {
+    const base = linkSettingsFrom(process.env).base;
+    return {
+      ...(incidentMessageId ? { briefing: `https://discord.com/channels/${this.config.guildId}/${this.config.incidentChannelId}/${incidentMessageId}` } : {}),
+      records: (id: string) => (base ? `${base}/docs/${id}` : null),
+    };
   }
 
   /** What Nova shares on request: in the voice chat, without notifications or pings. */
@@ -416,6 +447,14 @@ export class DiscordBot implements Delivery {
         return;
       }
       const question = message.content.replace(/<@!?\d+>/g, "").replace(TEXT_NAME, "").trim() || "What is happening?";
+      // "Nova, raise a CR to roll back checkout-api": a change request, not a question.
+      if (WANTS_CR.test(question)) {
+        const request = question.replace(WANTS_CR, "").trim() || question;
+        void this.raiseChange(request, message.author.id)
+          .then((note) => message.reply({ content: note, allowedMentions: NO_PINGS }))
+          .catch(fail("change request"));
+        return;
+      }
       (async () => {
         if ("sendTyping" in message.channel) await message.channel.sendTyping().catch(() => {});
         // A reply to a briefing is about that incident; anything else is about the latest open one.
@@ -456,6 +495,82 @@ export class DiscordBot implements Delivery {
       if (was && !now) this.speakerLeft(after.id);
     });
 
+    // /cr: raise a change request.
+    this.client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.isChatInputCommand() || interaction.commandName !== "cr") return;
+      (async () => {
+        if (!this.isAllowed(interaction.user.id)) {
+          await interaction.reply({ content: "Only on-call engineers (the On-call Engineer role) can raise change requests.", flags: MessageFlags.Ephemeral });
+          return;
+        }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const note = await this.raiseChange(interaction.options.getString("change", true), interaction.user.id);
+        await interaction.editReply({ content: note, allowedMentions: NO_PINGS });
+      })().catch(fail("/cr"));
+    });
+
+    // Approve / Reject on a CR card: only on-call engineers; approval only by someone other than
+    // the requester (the pipeline checks that, and that nobody decided it first).
+    this.client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.isButton() || !interaction.customId.startsWith("cr:")) return;
+      (async () => {
+        const [, decision, idText] = interaction.customId.split(":");
+        if (!this.isAllowed(interaction.user.id)) {
+          await interaction.reply({ content: "Only on-call engineers can decide change requests.", flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (!this.handlers) return;
+        await interaction.deferUpdate();
+        const existing = this.handlers.currentIncident();
+        const result = await this.handlers.decideChange(Number(idText), interaction.user.id, decision === "approve" ? "approve" : "reject", this.crLinks(existing?.discordMessageId ?? null));
+        if (!result.ok) {
+          await interaction.followUp({ content: result.reason, flags: MessageFlags.Ephemeral });
+          return;
+        }
+        await interaction.editReply({ ...crCard(result.cr, result.cr.incidentId), allowedMentions: NO_PINGS });
+      })().catch(fail("change request button"));
+    });
+
     this.client.on(Events.Error, fail("client"));
   }
+}
+
+/** A change request as a Discord card: the draft, its sources, and Approve / Reject while pending. */
+export function crCard(cr: ChangeRequest, incidentId: number | null) {
+  const d = cr.draft;
+  const state =
+    cr.status === "pending"
+      ? "Waiting for a second on-call engineer to approve."
+      : cr.status === "filed"
+        ? `Approved by <@${cr.decidedBy}> and filed: ${cr.issueUrl}`
+        : cr.status === "approved"
+          ? `Approved by <@${cr.decidedBy}>.`
+          : cr.status === "rejected"
+            ? `Rejected by <@${cr.decidedBy}>.`
+            : `Approved by <@${cr.decidedBy}>, but filing it on GitHub failed: file it by hand.`;
+  const color = { pending: 0xf59e0b, approved: 0x10b981, filed: 0x10b981, rejected: 0x6b7280, failed: 0xef4444 }[cr.status];
+  const field = (name: string, value: string) => ({ name, value: value.slice(0, 1024) });
+  const embed = {
+    title: `CR-${cr.id}: ${d.title}`.slice(0, 256),
+    description: `${state}\nRequested by <@${cr.requestedBy}>${incidentId ? ` for incident #${incidentId}` : ""}.`,
+    color,
+    fields: [
+      field("Change", d.change),
+      field("Why", d.why.length ? d.why.map((w) => `• ${w.text} ${w.source}`).join("\n") : "No incident evidence attached."),
+      field("Risk", d.risk),
+      field("Rollback", d.rollback),
+      field("How to verify", d.verify),
+    ],
+    footer: { text: `Nova · change request · drafted ${d.drafter === "model" ? "by Gemini from the incident's facts" : "from a template"} · Nova does not make changes` },
+  };
+  const components =
+    cr.status === "pending"
+      ? [
+          new ActionRowBuilder<ButtonBuilder>().addComponents(
+            new ButtonBuilder().setCustomId(`cr:approve:${cr.id}`).setLabel("Approve").setStyle(ButtonStyle.Success),
+            new ButtonBuilder().setCustomId(`cr:reject:${cr.id}`).setLabel("Reject").setStyle(ButtonStyle.Danger),
+          ),
+        ]
+      : [];
+  return { embeds: [embed], components };
 }

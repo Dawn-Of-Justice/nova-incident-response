@@ -19,6 +19,9 @@ import type { Turn } from "./voice/live.ts";
 import { createPostmortem, type Postmortem } from "./agent/postmortem.ts";
 import { buildPostmortem, buildTranscript } from "./report.ts";
 import type { Pager } from "./paging/pagerduty.ts";
+import type { GitHub } from "./changes/github.ts";
+import { draftChangeRequest, incidentFacts, issueBody, type ChangeRequest } from "./changes/cr.ts";
+import type { TextModel } from "./agent/postmortem.ts";
 import { currentRunbook, type Corpus, type CorpusDocuments } from "./agent/corpus.ts";
 import { move, parseRunbook, type RunbookAction, type RunbookStep, type Walk } from "./agent/runbook.ts";
 
@@ -48,6 +51,8 @@ export interface PipelineDeps {
   postmortem?: Postmortem;
   /** Pages the on-call engineer (PagerDuty). Without it, page and unpage jobs do nothing. */
   pager?: Pager;
+  /** Change requests: the model that drafts them (template without it) and GitHub to file them on. */
+  changes?: { model?: TextModel; github?: GitHub; allowSelfApprove?: boolean };
   /** The corpus, for the runbook navigator (runbook text). Without it, walkthroughs say runbooks are not connected. */
   corpus?: Corpus & CorpusDocuments;
 }
@@ -100,6 +105,13 @@ export interface Pipeline {
    * same steps as a real resolve (redraw, report, close the page). Null if it is not firing.
    */
   resolveManually(incidentId: number, reason: string): Promise<Incident | null>;
+  /** Drafts a change request for the open incident (or none), pending a second engineer's approval. */
+  raiseChange(request: string, userId: string): Promise<{ cr: ChangeRequest; incident: Incident | null }>;
+  /**
+   * A decision on a pending CR. Approval needs someone other than the requester; an approved CR
+   * is filed on GitHub when configured. Returns why not, when it did not happen.
+   */
+  decideChange(id: number, userId: string, decision: "approve" | "reject", links?: { briefing?: string; records?: (id: string) => string | null }): Promise<{ ok: true; cr: ChangeRequest } | { ok: false; reason: string; cr?: ChangeRequest }>;
   /** Keeps a spoken exchange against the open incident (for its report); null if none is open. */
   recordVoiceTurn(turn: Turn): Incident | null;
   /**
@@ -448,6 +460,54 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         firstCheck ? `The current runbook says: ${sayable(firstCheck)} Details are in the channel.` : "No runbook check yet; details are in the channel.",
       );
       return { text: toAnswer(lines), spoken: spoken.join(" ") };
+    },
+
+    async raiseChange(request, userId) {
+      const incident = store.findLatestOpen();
+      const stored = incident ? store.getBriefing(incident.id) : null;
+      const briefing = stored ? (JSON.parse(stored) as Briefing) : null;
+      const draft = await draftChangeRequest({ request, incident, facts: incidentFacts(briefing), ...(deps.changes?.model ? { model: deps.changes.model } : {}) });
+      const at = now().toISOString();
+      const cr = store.addChangeRequest({ incidentId: incident?.id ?? null, requestedBy: userId, request, draft, at });
+      if (incident) store.addTurn(incident.id, { at, kind: "typed", heard: `Raise a change request: ${request}`, said: `CR-${cr.id} drafted: ${draft.title}. Waiting for a second on-call engineer.`, sources: [], interrupted: false });
+      log("change request raised", { crId: cr.id, incidentId: incident?.id, drafter: draft.drafter });
+      return { cr, incident };
+    },
+
+    async decideChange(id, userId, decision, links = {}) {
+      const cr = store.changeRequest(id);
+      if (!cr) return { ok: false, reason: "There is no such change request." };
+      if (cr.status !== "pending") return { ok: false, reason: `CR-${id} was already ${cr.status}.`, cr };
+      if (decision === "approve" && cr.requestedBy === userId && !deps.changes?.allowSelfApprove) {
+        return { ok: false, reason: "A change request needs a second on-call engineer: you raised this one, so someone else approves it.", cr };
+      }
+      const at = now().toISOString();
+      if (!store.decideChangeRequest(id, decision === "approve" ? "approved" : "rejected", userId, at)) {
+        return { ok: false, reason: `CR-${id} was decided by someone else just now.`, cr: store.changeRequest(id) ?? cr };
+      }
+      let decided = store.changeRequest(id)!;
+      const incident = decided.incidentId ? store.get(decided.incidentId) : null;
+      if (decision === "approve" && deps.changes?.github) {
+        try {
+          const issue = await deps.changes.github.createIssue({
+            title: `CR-${id}: ${decided.draft.title}`,
+            body: issueBody(decided, incident, links),
+            labels: ["change-request", ...(incident ? [`incident-${incident.id}`] : [])],
+          });
+          store.updateChangeRequest(id, { status: "filed", issueUrl: issue.url });
+          log("change request filed", { crId: id, issue: issue.url });
+        } catch (err) {
+          store.updateChangeRequest(id, { status: "failed" });
+          log("could not file the change request", { crId: id, error: err instanceof Error ? err.message : String(err) });
+        }
+        decided = store.changeRequest(id)!;
+      }
+      if (incident) {
+        const said = decided.status === "filed" ? `CR-${id} approved and filed: ${decided.issueUrl}` : `CR-${id} ${decided.status}.`;
+        store.addTurn(incident.id, { at, kind: "typed", heard: `${decision === "approve" ? "Approve" : "Reject"} CR-${id}`, said, sources: [], interrupted: false });
+      }
+      log("change request decided", { crId: id, decision, status: decided.status });
+      return { ok: true, cr: decided };
     },
 
     async resolveManually(incidentId, reason) {
