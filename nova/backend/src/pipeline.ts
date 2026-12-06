@@ -2,6 +2,7 @@
 // and measurement. Knows nothing about Discord: delivery is an interface, so this is tested
 // with a fake and the real bot plugs in from index.ts.
 
+import { publicUrl } from "./links.ts";
 import { fromEvidence, unavailable, type Briefing } from "./agent/briefing.ts";
 import type { MessageJson } from "./discord/format.ts";
 import { toAnswer, toMessage } from "./discord/format.ts";
@@ -449,10 +450,15 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       const stored = store.getBriefing(incident.id);
       const briefing = stored ? (JSON.parse(stored) as Briefing) : null;
       const lines: string[] = [];
-      if (alert?.generatorUrl) lines.push(`• Grafana alert: <${alert.generatorUrl}>`);
-      if (alert?.dashboardUrl) lines.push(`• Dashboard: <${alert.dashboardUrl}>`);
+      // Only links that open from anywhere (see links.ts); Grafana's own are private.
+      const dashboard = publicUrl(alert?.dashboardUrl) ?? publicUrl(alert?.generatorUrl);
+      if (dashboard) lines.push(`• Grafana dashboard (read-only): <${dashboard}>`);
+      const seen = new Set(dashboard ? [dashboard] : []);
       for (const source of briefing?.sources ?? []) {
-        if (source.url && /^https?:\/\//.test(source.url)) lines.push(`• ${source.tag} ${source.title}: <${source.url}>`);
+        const url = publicUrl(source.url);
+        if (!url || !/^https?:\/\//.test(url) || seen.has(url)) continue;
+        seen.add(url);
+        lines.push(`• ${source.tag} ${source.title}: <${url}>`);
       }
       return { incident, lines };
     },

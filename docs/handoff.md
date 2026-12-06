@@ -371,3 +371,28 @@ frontend, agent-adk, brand), the code, docs and Discord messages say Nova, and
    - Every runbook from now on can use the same markers (see "Corpus" in `world/README.md`).
 6. Still to come from A: `GET /deploys` with `bad-deploy`, and the contract 0.6 rename to `nova`.
 
+
+### Public links, and one ask, 2026-12-06
+
+Links in briefings, PagerDuty pages and Nova's chat posts used to be `http://localhost:3000/...`
+(Grafana) and `wiki.tinkercart.example` (invented), which nobody outside can open. Nova now
+links through a small public, read-only service on Cloud Run:
+**https://nova-links-689415686498.asia-south1.run.app** (`nova/links/`).
+
+- **Records work now:** `/docs/<id>` serves each corpus document from the bucket (for example
+  `/docs/rb-checkout-timeouts-v3`), read-only, with a strict security policy and a "fictional
+  company" banner.
+- **Grafana links are left out until the ask below is done** (no broken links meanwhile).
+
+**Needed from Surya (for clickable dashboards):**
+
+1. **Publish Grafana on the world VM's internal address too**, the same way as Prometheus: in
+   `world/docker-compose.vm.yml`, `grafana` ports `"${WORLD_INTERNAL_IP:-10.160.0.2}:3000:3000"`
+   (never `0.0.0.0`). The link service reaches it over the VPC; Grafana stays private.
+2. **Share the shop dashboard publicly, read-only:** in Grafana, *TinkerCart: shop overview →
+   Share → Share externally* (public dashboard), with the **time range picker enabled**, so a
+   link can open at the incident's time window. Send Salo the access token (the last part of its
+   `/public-dashboards/<token>` URL; it is a public link, not a secret).
+
+The link service only lets through that public dashboard and the files it needs: no Grafana
+login, admin pages or other dashboards are reachable from the internet.
