@@ -359,6 +359,15 @@ frontend, agent-adk, brand), the code, docs and Discord messages say Nova, and
    serving config, with the right first result for each question tried (checkout timeouts,
    restarting the workers, who owns payments-gateway, database pool). That was the last
    "milestone 1 is done" check on the world side.
-5. Still to come from A: runbook markup (human-check steps, alternatives), `GET /deploys` with
-   `bad-deploy`, and the contract 0.6 rename to `nova`.
+5. **Runbook markup: done** (`rb-checkout-timeouts-v3`, uploaded to the data store). Checked
+   with Nova's own `parseRunbook`: still 7 steps, status `current`.
+   - **Human checks:** mitigation 1 (restart) and mitigation 3 (cancel the query) carry
+     `data-human-check="true"`, each with a ⚠️ sentence, so `check` is filled for both. Check 3
+     (look for the long-running query) is left unmarked: looking changes nothing.
+   - **Alternatives:** the whole Mitigations list is `<ol class="options">`, all three items,
+     not only 2 and 3: mitigation 1 is also "only when", so it is one of the choices. A sentence
+     above the list says so in words too. `parseRunbook` does not read the class yet; that
+     part is on Nova's side.
+   - Every runbook from now on can use the same markers (see "Corpus" in `world/README.md`).
+6. Still to come from A: `GET /deploys` with `bad-deploy`, and the contract 0.6 rename to `nova`.
 
