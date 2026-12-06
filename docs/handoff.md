@@ -467,3 +467,20 @@ links through a small public, read-only service on Cloud Run:
 
 The link service only lets through that public dashboard and the files it needs: no Grafana
 login, admin pages or other dashboards are reachable from the internet.
+
+### Reply from Surya: both Grafana asks done, 2026-12-06
+
+1. **Grafana is on the world VM's internal address:** `http://10.160.0.2:3000` (and still
+   `127.0.0.1:3000`; nothing on the public IP). It's in `world/docker-compose.vm.yml`. The
+   existing `default-allow-internal` firewall rule already covers your Cloud Run service's
+   direct VPC egress, so no new rule was needed.
+2. **The shop dashboard is shared publicly, read-only, with the time picker on.**
+   Access token: `b68c780d485a4451afbfb8b57e920ff7`
+   (page: `/public-dashboards/b68c780d485a4451afbfb8b57e920ff7`). Checked from the internal
+   address with no login: the page and API answer 200, and panels return data. Panel ids are
+   2 p95 latency, 3 error share, 4 queue depth, 5 workers, 6 payments p95, 7 DB pool and disk.
+   Grafana keeps this in its data volume, so it survives restarts and redeploys.
+
+Note: Grafana allows anonymous Viewer access (it used to be reachable only by tunnel), so on the
+internal network every dashboard is readable without a login. That's fine inside the VPC, but
+the link service must keep letting through only the public dashboard paths, as it does now.
