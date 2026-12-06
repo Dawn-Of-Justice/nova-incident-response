@@ -32,6 +32,11 @@ export interface RunbookStep {
   humanCheck: boolean;
   /** The sentence after the warning sign, when there is one: what the human must do */
   check?: string;
+  /**
+   * Set when the step is one of several alternatives (an <ol class="options">, or data-conditional
+   * on the <li>): pick the one that matches what the checks found, not all of them in order.
+   */
+  option?: { index: number; of: number };
 }
 
 export interface ParsedRunbook {
@@ -96,7 +101,9 @@ export function parseRunbook(html: string): ParsedRunbook {
   const lists: string[] = [];
   let section = "";
   let heading: { at: number } | null = null;
-  let open: { from: number; marked: boolean } | null = null;
+  let open: { from: number; marked: boolean; conditional: boolean } | null = null;
+  // The top-level <ol> being read: is it a list of alternatives, and which steps came from it.
+  let list: { options: boolean; steps: RunbookStep[] } | null = null;
   for (let m = tag.exec(body); m; m = tag.exec(body)) {
     const closing = m[1] === "/";
     const name = m[2]!.toLowerCase();
@@ -108,16 +115,30 @@ export function parseRunbook(html: string): ParsedRunbook {
         heading = null;
       }
     } else if (name === "ol" || name === "ul") {
-      if (!closing) lists.push(name);
-      else lists.pop();
+      if (!closing) {
+        lists.push(name);
+        if (lists.length === 1 && name === "ol") list = { options: /class\s*=\s*["'][^"']*\boptions\b/i.test(attrs), steps: [] };
+      } else {
+        lists.pop();
+        if (lists.length === 0 && name === "ol" && list) {
+          // Number the alternatives among themselves once the list is complete.
+          const all = list.options;
+          const choices = list.steps.filter((st) => all || st.option);
+          choices.forEach((st, i) => (st.option = { index: i + 1, of: choices.length }));
+          list = null;
+        }
+      }
     } else if (name === "li" && lists.length === 1 && lists[0] === "ol") {
-      if (!closing) open = { from: tag.lastIndex, marked: /data-human-check|class\s*=\s*["'][^"']*\bhuman-check\b/i.test(attrs) };
+      if (!closing) open = { from: tag.lastIndex, marked: /data-human-check|class\s*=\s*["'][^"']*\bhuman-check\b/i.test(attrs), conditional: /data-conditional/i.test(attrs) };
       else if (open) {
         const inner = body.slice(open.from, m.index);
         const said = sayStep(inner);
         const humanCheck = open.marked || Boolean(said.check) || /⚠/.test(inner);
         if (said.text) {
-          steps.push({ n: steps.length + 1, section, text: said.text, humanCheck, ...(said.check ? { check: said.check } : {}) });
+          const step: RunbookStep = { n: steps.length + 1, section, text: said.text, humanCheck, ...(said.check ? { check: said.check } : {}) };
+          if (open.conditional) step.option = { index: 0, of: 0 }; // numbered when the list closes
+          steps.push(step);
+          list?.steps.push(step);
         }
         open = null;
       }

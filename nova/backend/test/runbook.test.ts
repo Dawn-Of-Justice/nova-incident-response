@@ -37,14 +37,23 @@ test("the real v3 runbook becomes seven steps: four checks, three mitigations", 
   assert.doesNotMatch(rb.steps.map((s) => s.text).join(" "), /Escalation|Priya, then Arjun|Change note/);
 });
 
-test("the one step with a warning sign is the human-check pause, and says what to check", () => {
+test("the steps marked data-human-check are the pauses, and say what to check", () => {
   const rb = parseRunbook(V3);
-  assert.deepEqual(rb.steps.filter((s) => s.humanCheck).map((s) => s.n), [5]);
+  assert.deepEqual(rb.steps.filter((s) => s.humanCheck).map((s) => s.n), [5, 7], "restart, and cancelling the query");
+  assert.match(rb.steps[6]!.check!, /cancels it; agree in the incidents channel which query first/);
   const restart = rb.steps[4]!;
   assert.match(restart.text, /^Restart the order workers — only when workers process 0 jobs and payments latency is normal\./);
   assert.match(restart.text, /docker compose restart order-workers/);
   assert.equal(restart.check, "Confirm with a second person in the incidents channel before restarting.");
   assert.doesNotMatch(restart.text, /⚠/, "the sign is not read out");
+});
+
+test("an <ol class=\"options\"> is a list of alternatives, numbered among themselves", () => {
+  const rb = parseRunbook(V3);
+  assert.deepEqual(rb.steps.slice(0, 4).map((s) => s.option ?? null), [null, null, null, null], "the first checks are in order");
+  assert.deepEqual(rb.steps.slice(4).map((s) => s.option), [{ index: 1, of: 3 }, { index: 2, of: 3 }, { index: 3, of: 3 }]);
+  const one = parseRunbook("<h2>Fixes</h2><ol><li>Always do this.</li><li data-conditional>Only if slow.</li><li data-conditional>Only if full.</li></ol>");
+  assert.deepEqual(one.steps.map((s) => s.option ?? null), [null, { index: 1, of: 2 }, { index: 2, of: 2 }], "data-conditional marks single items");
 });
 
 test("steps are fit to be heard: no markup, symbols or underscores, units and names spoken", () => {

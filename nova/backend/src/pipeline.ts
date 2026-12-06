@@ -286,13 +286,22 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       new_section: !previous || previous.section !== step.section,
       step_text: step.text,
       needs_human_check: step.humanCheck,
+      ...(step.option
+        ? {
+            choose_one: true,
+            option: step.option.index,
+            of_options: step.option.of,
+            ...(step.option.index === 1 ? { options_note: "These are alternatives: pick the one that matches what the first checks found, not all of them in order." } : {}),
+          }
+        : {}),
       ...(step.check ? { human_check: step.check } : {}),
       ...(starting ? { steps_by_section: sections } : {}),
       ...(notice ? { note: notice } : {}),
       source: `[${walk.docId}]`,
     };
     const text = [
-      `**${walk.title}, step ${step.n} of ${total}** (${step.section})`,
+      `**${walk.title}, step ${step.n} of ${total}** (${step.section}${step.option ? `, option ${step.option.index} of ${step.option.of}` : ""})`,
+      ...(step.option?.index === 1 ? ["_These are alternatives: pick the one that matches what the first checks found, not all of them in order._"] : []),
       step.text,
       ...(step.humanCheck ? [`⚠ Needs a human check${step.check ? `: ${step.check}` : "."}`] : []),
       ...(notice ? [`_${notice}_`] : []),

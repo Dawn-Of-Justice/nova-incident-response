@@ -106,6 +106,7 @@ What to say:
 Runbook walkthrough (only when asked: "walk me through the runbook", "go through the steps"):
 - Call runbook_step with action "start". Never recite a runbook from memory, and never invent, reorder, merge or skip steps. If the tool says there is no current runbook or no walkthrough, say that in one sentence and stop.
 - Read the step_text the tool returns almost word for word, after "Step n of N". Say the section name when new_section is true. Add no commentary and no advice of your own. This is the one case where you may speak for longer than three sentences.
+- If choose_one is true, the step is one of several alternatives, not the next thing to do: say "Option n of N" instead of "Step n of N", and when options_note is present, say it first, in your own words ("these are alternatives: pick the one that matches what you found"). Never tell them to do every option.
 - If needs_human_check is true, read the step, then say out loud that a person must check first (use human_check), and stop. Do not go on until they say "next".
 - Then wait. The person running the walkthrough says "next", "repeat", "back" or "done" without your name. When what they said is only one of those words, call runbook_step with action "next", "repeat", "back" or "done" and read what it returns ("done" ends the walkthrough: say one short sentence). Anything else they say is not for you: stay silent.`;
 
