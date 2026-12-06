@@ -93,6 +93,8 @@ export interface Pipeline {
   currentIncident(): Incident | null;
   /** The open incident's real links (alert, dashboard, records cited), for posting in chat; null if none is open. */
   links(): { incident: Incident; lines: string[] } | null;
+  /** Re-renders every posted briefing (after a format or link change); one failure does not stop the rest. */
+  redrawAll(): Promise<{ redrawn: number; failed: number }>;
   /** Keeps a spoken exchange against the open incident (for its report); null if none is open. */
   recordVoiceTurn(turn: Turn): Incident | null;
   /**
@@ -441,6 +443,22 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         firstCheck ? `The current runbook says: ${sayable(firstCheck)} Details are in the channel.` : "No runbook check yet; details are in the channel.",
       );
       return { text: toAnswer(lines), spoken: spoken.join(" ") };
+    },
+
+    async redrawAll() {
+      let redrawn = 0;
+      let failed = 0;
+      for (const incident of store.list()) {
+        if (!incident.discordMessageId || !store.getBriefing(incident.id)) continue;
+        try {
+          await redraw(incident);
+          redrawn++;
+        } catch (err) {
+          failed++;
+          log("could not redraw a briefing", { incidentId: incident.id, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      return { redrawn, failed };
     },
 
     links() {

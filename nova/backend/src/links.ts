@@ -25,7 +25,8 @@ export function linkSettingsFrom(env: Record<string, string | undefined>): LinkS
   return { ...(base ? { base } : {}), ...(token ? { grafanaPublicDashboard: token } : {}) };
 }
 
-const GRAFANA_HOST = /^https?:\/\/(?:localhost|127\.0\.0\.1|10\.160\.0\.2|\[::1\]):3000(?:\/|$)/;
+const PRIVATE_HOST = /^(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1\]|(?:[a-z0-9-]+\.)+internal)$/i;
+const GRAFANA_HOST =/^https?:\/\/(?:localhost|127\.0\.0\.1|10\.160\.0\.2|\[::1\]):3000(?:\/|$)/;
 
 /** The address to show for a link, or null when it would not open from outside (better no link). */
 export function publicUrl(url: string | undefined, settings: LinkSettings = linkSettingsFrom(process.env)): string | null {
@@ -55,5 +56,8 @@ export function publicUrl(url: string | undefined, settings: LinkSettings = link
     const range = from && to ? `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` : "";
     return `${base}/public-dashboards/${encodeURIComponent(grafanaPublicDashboard)}${range}`;
   }
+  // Anything else on a private or local address (Prometheus at 10.160.0.2:9090, say) opens
+  // nowhere outside the network: no link rather than a broken one.
+  if (PRIVATE_HOST.test(u.hostname)) return null;
   return url;
 }

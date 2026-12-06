@@ -40,6 +40,8 @@ export interface DashboardDeps {
   webhookHost?: string;
   log?: (message: string, fields?: Record<string, unknown>) => void;
   now?: () => Date;
+  /** Re-renders every posted briefing with the current format and link rules (POST /api/redraw-briefings). */
+  redrawBriefings?: () => Promise<{ redrawn: number; failed: number }>;
   fetchFn?: typeof fetch;
 }
 
@@ -269,6 +271,14 @@ export function createDashboardServer(deps: DashboardDeps): Server {
     const method = req.method ?? "GET";
 
     if (path === "/healthz" && method === "GET") return send(res, 200, { ok: true });
+    if (path === "/api/redraw-briefings") {
+      if (method !== "POST") return send(res, 405, { error: "POST only" });
+      if (!req.headers[CSRF_HEADER]) return send(res, 403, { error: `missing ${CSRF_HEADER} header` });
+      if (!deps.redrawBriefings) return send(res, 404, { error: "not available" });
+      const result = await deps.redrawBriefings();
+      log("dashboard redrew briefings", result);
+      return send(res, 200, result);
+    }
     if (path === "/api/replay") {
       if (method !== "POST") return send(res, 405, { error: "POST only" });
       return handleReplay(req, res);

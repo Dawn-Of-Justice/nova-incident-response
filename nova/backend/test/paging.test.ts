@@ -118,3 +118,24 @@ test("without a pager, the page jobs finish and do nothing", async () => {
   await pipeline.onIntake(applyPayload(store, parseGrafanaPayload(fixtureJson("alert-firing.json"))));
   assert.equal(store.jobs(1).find((j) => j.kind === "page")!.state, "done");
 });
+
+test("redrawAll re-renders every posted briefing, and one failure does not stop the rest", async () => {
+  const store = new IncidentStore(":memory:");
+  const edits: string[] = [];
+  let n = 0;
+  const delivery: Delivery = {
+    post: async () => `m${++n}`,
+    edit: async (id) => {
+      if (id === "m1") throw new Error("Discord 500");
+      edits.push(id);
+    },
+    postInThread: async () => {},
+  };
+  const pipeline = createPipeline({ store, prometheus: noPrometheus, delivery, log: () => {} });
+  await pipeline.onIntake(applyPayload(store, parseGrafanaPayload(fixtureJson("alert-firing.json"))));
+  await pipeline.onIntake(applyPayload(store, parseGrafanaPayload(fixtureJson("alert-resolved.json"))));
+  await pipeline.onIntake(applyPayload(store, parseGrafanaPayload(fixtureJson("alert-firing.json"))));
+  edits.length = 0;
+  assert.deepEqual(await pipeline.redrawAll(), { redrawn: 1, failed: 1 });
+  assert.deepEqual(edits, ["m2"]);
+});

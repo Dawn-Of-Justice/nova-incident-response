@@ -27,3 +27,11 @@ test("without the link service, links are shown as they come; others are never t
   assert.equal(publicUrl(undefined, { base: BASE }), null);
   assert.deepEqual(linkSettingsFrom({ LINKS_BASE_URL: `${BASE}/`, GRAFANA_PUBLIC_DASHBOARD: " t " }), { base: BASE, grafanaPublicDashboard: "t" });
 });
+
+test("any other private-network link is dropped (Prometheus on 10.160.0.2), public ones kept", () => {
+  const s = { base: BASE };
+  assert.equal(publicUrl("http://10.160.0.2:9090/", s), null);
+  assert.equal(publicUrl("http://192.168.1.5/x", s), null);
+  assert.equal(publicUrl("http://metadata.google.internal/x", s), null);
+  assert.equal(publicUrl("https://grafana.com/docs", s), "https://grafana.com/docs");
+});
