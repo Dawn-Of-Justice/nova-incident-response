@@ -9,6 +9,7 @@
 // Sessions end (about 15 minutes of audio, ~10-minute connections with a goAway warning), so
 // the agent keeps Google's resumption handle and reconnects without losing the conversation.
 
+import type { AddresseeClassifier, Line } from "./addressee.ts";
 import { GoogleGenAI, Modality, type LiveConnectConfig, type LiveServerMessage } from "@google/genai";
 import { RUNBOOK_ACTIONS, WALKTHROUGH_IDLE_MS, type RunbookAction } from "../agent/runbook.ts";
 
@@ -285,6 +286,13 @@ interface TurnState extends Turn {
   held: Buffer[];
   /** Gemini's own tool question for this turn named Nova (it heard the name even if the transcript did not) */
   named: boolean;
+  /** The addressee check: true said to Nova, false not, null the check failed; undefined not asked */
+  verdict?: boolean | null;
+  verdictPending?: Promise<void>;
+  /** A tool call in this turn was refused (not said to Nova): whatever Gemini says is muted */
+  refused?: boolean;
+  /** The turn has ended (its reply may still be waiting on the addressee check) */
+  finished?: boolean;
 }
 
 function newTurn(): TurnState {
@@ -317,6 +325,14 @@ export class LiveAgent {
   private readonly connectFn: LiveConnect;
   private readonly addressing: boolean;
   private readonly now: () => number;
+  /** Decides who an utterance was said to, so nobody has to say "Nova" every time */
+  private readonly addressee: AddresseeClassifier | undefined;
+  private readonly incidentOpen: () => boolean;
+  /** People in the call (Nova not counted), from the room */
+  private people = 1;
+  /** The conversation so far, for the addressee check: who said what, Nova included */
+  private readonly recent: Line[] = [];
+  private readonly labels = new Map<string, string>();
 
   constructor(
     settings: LiveSettings,
@@ -324,7 +340,7 @@ export class LiveAgent {
     events: LiveEvents,
     log: Log,
     connect?: LiveConnect,
-    options: { addressing?: boolean; now?: () => number } = {},
+    options: { addressing?: boolean; now?: () => number; addressee?: AddresseeClassifier; incidentOpen?: () => boolean } = {},
   ) {
     this.settings = settings;
     this.tools = tools;
@@ -333,6 +349,50 @@ export class LiveAgent {
     this.connectFn = connect ?? geminiConnect(settings);
     this.addressing = options.addressing ?? true;
     this.now = options.now ?? Date.now;
+    this.addressee = options.addressee;
+    this.incidentOpen = options.incidentOpen ?? (() => true);
+  }
+
+  /** How many people are in the call (the room tells us as people join and leave). */
+  noteRoomSize(people: number): void {
+    this.people = Math.max(1, people);
+  }
+
+  /** A stable, anonymous label per person ("A", "B", ...) for the addressee check. */
+  private label(userId: string | null): string {
+    if (!userId) return "Someone";
+    let l = this.labels.get(userId);
+    if (!l) {
+      l = String.fromCharCode(65 + (this.labels.size % 26));
+      this.labels.set(userId, l);
+    }
+    return l;
+  }
+
+  private remember(who: string, text: string): void {
+    const t = text.trim();
+    if (!t) return;
+    this.recent.push({ who, text: t.slice(0, 300) });
+    if (this.recent.length > 12) this.recent.splice(0, this.recent.length - 12);
+  }
+
+  /** Asks the addressee check once per turn; resolves when its verdict is in (or it failed). */
+  private classify(turn: TurnState): Promise<void> {
+    if (!this.addressee || !turn.heard.trim()) return Promise.resolve();
+    if (turn.verdictPending) return turn.verdictPending;
+    const last = { who: this.label(turn.speaker), text: turn.heard.trim() };
+    const started = this.now();
+    turn.verdictPending = this.addressee
+      .saidToNova({ recent: [...this.recent], last, people: this.people, incidentOpen: this.incidentOpen() })
+      .then((v) => {
+        turn.verdict = v;
+        this.log("live: addressee", { toNova: v, ms: this.now() - started, people: this.people, heard: last.text.slice(0, 120) });
+      })
+      .catch((err) => {
+        turn.verdict = null;
+        this.log("live: addressee check failed, using the strict rules", { error: err instanceof Error ? err.message : String(err) });
+      });
+    return turn.verdictPending;
   }
 
   get connected(): boolean {
@@ -437,39 +497,58 @@ export class LiveAgent {
   }
 
   /** Was Nova spoken to: its name in what was heard, or a follow-up soon after an answer? */
-  private addressed(): boolean {
+  /** The quick rules, no model asked: the name, Gemini's own question naming Nova, a runbook control word, a follow-up. */
+  private addressedQuick(): boolean {
     if (saysNova(this.turn.heard) || this.turn.named) return true;
     return this.ownerControl() || this.followUp();
   }
 
+  /** Was this turn said to Nova? The quick rules, or the addressee check's verdict once it is in. */
+  private addressed(): boolean {
+    return this.addressedQuick() || this.turn.verdict === true;
+  }
+
   /**
-   * A follow-up without the name: only from the person who just said "Nova" and was answered,
-   * soon after, and only when both speakers are known. Answers to follow-ups do not open a new
-   * window (see finishTurn), so two engineers talking after one answer are not taken for Nova.
+   * A follow-up without the name: only from the person who was just answered, soon after, and
+   * only when both speakers are known. A follow-up's answer does not open a new window. (With
+   * the addressee check on, it decides most turns; this stays for when it is off or fails.)
    */
   private followUp(): boolean {
     const sameSpeaker = Boolean(this.turn.speaker && this.lastAnswerSpeaker && this.turn.speaker === this.lastAnswerSpeaker);
     return sameSpeaker && this.now() - this.lastAnswerAt < FOLLOW_UP_MS;
   }
 
-  private decide(): void {
-    if (this.decideTimer) clearTimeout(this.decideTimer);
-    this.decideTimer = null;
-    if (this.turn.gate !== "undecided") return;
-    if (this.refusedTurn) {
-      this.turn.gate = "mute";
-      this.turn.held = [];
+  /**
+   * Plays or drops a turn's reply. Quick rules first (the greeting, the name, a runbook control
+   * word, a follow-up); otherwise the addressee check decides, and the reply is held meanwhile
+   * (about a second). With no transcript after waiting, or the check failing, the reply is muted:
+   * in production "play when unsure" answered engineers talking to each other.
+   */
+  private decide(turn: TurnState = this.turn): void {
+    if (turn === this.turn) {
+      if (this.decideTimer) clearTimeout(this.decideTimer);
+      this.decideTimer = null;
+    }
+    if (turn.gate !== "undecided") return;
+    if (turn.refused || (turn === this.turn && this.refusedTurn)) {
+      turn.gate = "mute";
+      turn.held = [];
       return;
     }
-    // The greeting (a reply with no tool call while it is pending) always plays, even if someone
-    // started talking while it was being made. Anything else needs to be addressed to Nova; with
-    // no transcript after waiting, only Gemini's own question naming Nova counts. In production
-    // the transcript often lagged the reply, and "allow when unsure" let colleagues' talk through.
-    const greeting = this.greeting && !this.turn.tool;
-    this.turn.gate = greeting || this.addressed() ? "allow" : "mute";
-    if (this.turn.gate === "allow") for (const chunk of this.turn.held) this.events.onAudio(chunk);
-    else this.log("live: not addressed, muting the reply", { heard: this.turn.heard.trim().slice(0, 160) });
-    this.turn.held = [];
+    const current = turn === this.turn;
+    const greeting = this.greeting && !turn.tool;
+    const quick = greeting || (current ? this.addressedQuick() : saysNova(turn.heard) || turn.named);
+    if (!quick && this.addressee && turn.heard.trim() && turn.verdict === undefined) {
+      void this.classify(turn).then(() => this.decide(turn));
+      return; // held until the verdict is in
+    }
+    turn.gate = quick || turn.verdict === true ? "allow" : "mute";
+    if (turn.gate === "allow") {
+      for (const chunk of turn.held) this.events.onAudio(chunk);
+      // The reply finished while it waited for the verdict: close it now that it has played.
+      if (turn.finished && turn.held.length) this.events.onSpeechEnd();
+    } else this.log("live: not addressed, muting the reply", { heard: turn.heard.trim().slice(0, 160), ...(turn.verdict === false ? { by: "addressee check" } : {}) });
+    turn.held = [];
   }
 
   private onModelAudio(chunk: Buffer): void {
@@ -485,28 +564,44 @@ export class LiveAgent {
   private finishTurn(): void {
     this.decide();
     const turn = this.turn;
+    turn.refused = this.refusedTurn;
+    turn.finished = true;
     this.turn = newTurn();
     this.refusedTurn = false;
+    this.settle(turn);
+  }
+
+  /** Records a finished turn, once its reply has been played or dropped. */
+  private settle(turn: TurnState): void {
+    if (this.addressing && turn.gate === "undecided" && turn.verdictPending) {
+      void turn.verdictPending.then(() => {
+        this.decide(turn);
+        this.settle(turn);
+      });
+      return;
+    }
     // Gemini writes markers such as "<no speech detected>" when it chose to stay silent: not a reply.
     const said = turn.said.replace(/<[^<>]{1,40}>/g, "").trim();
-    if (!said) return;
     const heard = turn.heard.trim();
-    if (this.addressing && turn.gate === "mute") {
+    this.remember(this.label(turn.speaker), heard);
+    if (!said) return;
+    if (this.addressing && turn.gate !== "allow") {
       this.log("live: muted reply was", { said: said.slice(0, 160) });
       return;
     }
+    this.remember("Nova", said);
     if (this.greeting && !turn.tool) {
       // The hello: played, but not an answer to anyone (no follow-up window, not in the report).
       this.greetingUntil = 0;
       this.log("live: greeted", { said: said.slice(0, 160), ...(heard ? { heardMeanwhile: heard.slice(0, 160) } : {}) });
       return;
     }
-    // Only an answer to someone who said "Nova" opens the follow-up window: follow-ups do not chain.
-    if (saysNova(heard) || turn.named) {
+    // Only an answer to someone who said "Nova" (or was judged to be talking to Nova) opens the
+    // follow-up window; a follow-up's own answer closes it.
+    if (saysNova(heard) || turn.named || turn.verdict === true) {
       this.lastAnswerAt = this.now();
       this.lastAnswerSpeaker = turn.speaker;
     } else {
-      // That was the one follow-up without the name: the next question needs "Nova" again.
       this.lastAnswerAt = -Infinity;
     }
     this.events.onTurn({ heard, said, sources: turn.sources, interrupted: turn.interrupted });
@@ -556,7 +651,10 @@ export class LiveAgent {
         this.turn.toolTurnEnded = true;
       } else {
         // Proactive audio: nothing said back is the room talking among themselves.
-        if (this.turn.heard.trim()) this.log("live: heard, stayed quiet", { heard: this.turn.heard.trim().slice(0, 160) });
+        if (this.turn.heard.trim()) {
+          this.log("live: heard, stayed quiet", { heard: this.turn.heard.trim().slice(0, 160) });
+          this.remember(this.label(this.turn.speaker), this.turn.heard);
+        }
         this.turn = newTurn();
       }
     }
@@ -578,15 +676,7 @@ export class LiveAgent {
     const question = typeof call.args?.question === "string" ? call.args.question : this.turn.heard.trim();
     if (!this.tools.share) return { id: call.id, name: call.name, response: { error: "sharing is not set up" } };
     if (!SHARE_KINDS.includes(what)) return { id: call.id, name: call.name, response: { error: "what must be links or details" } };
-    if (this.addressing) {
-      const giveUp = Date.now() + DECIDE_WAIT_MS;
-      while (!this.turn.heard.trim() && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 25));
-      if (saysNova(question)) this.turn.named = true;
-      if (!this.turn.heard.trim() || !this.addressed()) {
-        this.refusedTurn = true;
-        return { id: call.id, name: call.name, response: { shared: false, note: "That was not said to you. Post nothing and stay silent." } };
-      }
-    }
+    if (!(await this.toolAllowed(question))) return { id: call.id, name: call.name, response: { shared: false, note: "That was not said to you. Post nothing and stay silent." } };
     try {
       const note = await this.tools.share(what, question, this.turn.speaker);
       this.log("live: shared in chat", { what });
@@ -596,14 +686,18 @@ export class LiveAgent {
     }
   }
 
-  /** raise_change_request posts a CR in Discord: only for talk addressed to Nova, like share_in_chat. */
   /** Was this tool call's talk addressed to Nova? Waits briefly for the transcript; refuses (and mutes) if not. */
   private async toolAllowed(text: string): Promise<boolean> {
     if (!this.addressing) return true;
     const giveUp = Date.now() + DECIDE_WAIT_MS;
     while (!this.turn.heard.trim() && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 25));
     if (saysNova(text)) this.turn.named = true;
-    if (this.turn.heard.trim() && this.addressed()) return true;
+    if (!this.turn.heard.trim()) {
+      this.refusedTurn = true;
+      return false;
+    }
+    if (!this.addressedQuick()) await this.classify(this.turn);
+    if (this.addressed()) return true;
     this.refusedTurn = true;
     return false;
   }
@@ -626,15 +720,7 @@ export class LiveAgent {
     const request = typeof call.args?.request === "string" ? call.args.request.trim() : "";
     if (!this.tools.raiseChange) return { id: call.id, name: call.name, response: { error: "change requests are not set up" } };
     if (!request) return { id: call.id, name: call.name, response: { error: "say what should change" } };
-    if (this.addressing) {
-      const giveUp = Date.now() + DECIDE_WAIT_MS;
-      while (!this.turn.heard.trim() && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 25));
-      if (saysNova(request)) this.turn.named = true;
-      if (!this.turn.heard.trim() || !this.addressed()) {
-        this.refusedTurn = true;
-        return { id: call.id, name: call.name, response: { raised: false, note: "That was not said to you. Raise nothing and stay silent." } };
-      }
-    }
+    if (!(await this.toolAllowed(request))) return { id: call.id, name: call.name, response: { raised: false, note: "That was not said to you. Raise nothing and stay silent." } };
     try {
       const note = await this.tools.raiseChange(request, this.turn.speaker);
       this.log("live: change request raised");
@@ -650,7 +736,10 @@ export class LiveAgent {
     while (!this.turn.heard.trim() && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 25));
     if (!this.turn.heard.trim()) return false;
     if (saysNova(this.turn.heard) || this.ownerControl()) return true;
-    return action === "start" && this.followUp();
+    if (action === "start" && this.followUp()) return true;
+    // Said to Nova without the name? Moving the walkthrough on needs the check to say so.
+    await this.classify(this.turn);
+    return this.turn.verdict === true;
   }
 
   private async runbookCall(call: { id?: string; name?: string; args?: Record<string, unknown> }) {

@@ -29,6 +29,7 @@ import { VoiceSession } from "../voice/session.ts";
 import { LiveAgent, type LiveSettings, type ShareKind, type Turn } from "../voice/live.ts";
 import { forVoice } from "../voice/audio.ts";
 import { VoiceRoom } from "../voice/room.ts";
+import { geminiAddressee } from "../voice/addressee.ts";
 import type { MessageJson } from "./format.ts";
 import type { ChangeRequest } from "../changes/cr.ts";
 import { linkSettingsFrom } from "../links.ts";
@@ -205,6 +206,12 @@ export class DiscordBot implements Delivery {
           },
           events,
           this.log,
+          undefined,
+          {
+            // Who was that said to? Nobody has to say "Nova" every time (voice/addressee.ts).
+            addressee: geminiAddressee({ project: live.project, location: process.env.ADDRESSEE_LOCATION || "global", model: process.env.ADDRESSEE_MODEL || "gemini-3.5-flash" }),
+            incidentOpen: () => Boolean(this.handlers?.currentIncident()),
+          },
         ),
       // No recorded greeting: LiveAgent.greet() says hello in Gemini's own voice, with the
       // incident when one is open (the spoken summary is the same one a question gets).

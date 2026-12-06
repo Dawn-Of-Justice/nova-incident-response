@@ -543,3 +543,91 @@ test("the instruction says to answer whenever named, even a greeting", () => {
   const c = liveConfig({ project: "p", location: "l", model: "m", voiceName: "Kore" });
   assert.match(String(c.systemInstruction), /Never stay silent when you are named/);
 });
+
+function agentWithAddressee(verdict: (text: string) => boolean | Error, clock = { t: 1_000_000 }) {
+  const gemini = new FakeGemini();
+  const got = { audio: [] as Buffer[], speechEnd: 0, turns: [] as Turn[], asked: [] as { last: string; recent: string[]; people: number }[] };
+  const agent = new LiveAgent(
+    { project: "p", location: "l", model: "m", voiceName: "Kore" },
+    { ask: async () => "[Alert] firing." },
+    { onAudio: (b) => void got.audio.push(b), onInterrupted: () => {}, onSpeechEnd: () => void got.speechEnd++, onTurn: (t) => void got.turns.push(t), onLost: () => {} },
+    () => {},
+    gemini.connect,
+    {
+      now: () => clock.t,
+      addressee: {
+        saidToNova: async (input) => {
+          got.asked.push({ last: `${input.last.who}: ${input.last.text}`, recent: input.recent.map((l) => `${l.who}: ${l.text}`), people: input.people });
+          const v = verdict(input.last.text);
+          if (v instanceof Error) throw v;
+          return v;
+        },
+      },
+    },
+  );
+  return { agent, gemini, got, clock };
+}
+
+test("without the name, the addressee check decides: a question to Nova is answered, colleagues' talk is not", async () => {
+  const { agent, gemini, got } = agentWithAddressee((t) => /what's happening/i.test(t));
+  await agent.start();
+  agent.noteRoomSize(2);
+  agent.noteSpeaker("asha");
+  await exchange(gemini, "What's happening with checkout?", "Checkout timeouts, workers at zero.");
+  await tick();
+  assert.equal(got.turns.length, 1, "said to Nova, no name needed");
+  assert.equal(got.audio.length, 1);
+  agent.noteSpeaker("ravi");
+  await exchange(gemini, "Did you restart the workers?", "Not yet.");
+  await tick();
+  assert.equal(got.turns.length, 1, "Ravi asking Asha: muted");
+  assert.equal(got.asked[0]!.people, 2);
+  assert.deepEqual(got.asked[1]!.recent, ["A: What's happening with checkout?", "Nova: Checkout timeouts, workers at zero."], "the check sees the conversation so far");
+  assert.equal(got.asked[1]!.last, "B: Did you restart the workers?");
+});
+
+test("the name still passes at once, without asking the check", async () => {
+  const { agent, gemini, got } = agentWithAddressee(() => false);
+  await agent.start();
+  agent.noteSpeaker("asha");
+  await exchange(gemini, "Nova, is it the workers?", "Workers stopped.");
+  assert.equal(got.turns.length, 1);
+  assert.equal(got.asked.length, 0);
+});
+
+test("if the check fails, the strict rules apply: no name, no answer", async () => {
+  const { agent, gemini, got } = agentWithAddressee(() => new Error("timeout"));
+  await agent.start();
+  agent.noteSpeaker("asha");
+  await exchange(gemini, "What's happening with checkout?", "Checkout timeouts.");
+  await tick();
+  assert.equal(got.turns.length, 0);
+  assert.equal(got.audio.length, 0);
+});
+
+test("a reply that finished while waiting for the verdict is played and then closed", async () => {
+  let release!: (v: boolean) => void;
+  const gemini = new FakeGemini();
+  const got = { audio: 0, speechEnd: 0, turns: 0 };
+  const agent = new LiveAgent(
+    { project: "p", location: "l", model: "m", voiceName: "Kore" },
+    { ask: async () => "x" },
+    { onAudio: () => void got.audio++, onInterrupted: () => {}, onSpeechEnd: () => void got.speechEnd++, onTurn: () => void got.turns++, onLost: () => {} },
+    () => {},
+    gemini.connect,
+    { addressee: { saidToNova: () => new Promise((r) => (release = r)) } },
+  );
+  await agent.start();
+  agent.noteSpeaker("asha");
+  gemini.say({ serverContent: { inputTranscription: { text: "is the database okay?" } } });
+  gemini.say({ serverContent: { modelTurn: { parts: [{ inlineData: { data: pcm([1]).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } });
+  gemini.say({ serverContent: { outputTranscription: { text: "The database pool is normal." } } });
+  gemini.say({ serverContent: { turnComplete: true } });
+  assert.equal(got.audio, 0, "held while the check runs");
+  release(true);
+  await tick();
+  await tick();
+  assert.equal(got.audio, 1, "played once the verdict is in");
+  assert.ok(got.speechEnd >= 1, "and the reply is closed");
+  assert.equal(got.turns, 1, "and recorded");
+});

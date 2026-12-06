@@ -34,6 +34,8 @@ export interface VoiceAgent {
   stop(): void;
   /** Who holds the floor now: used to allow follow-ups only from the person just answered. */
   noteSpeaker?(userId: string): void;
+  /** How many people are in the call: it helps tell a question to Nova from talk between colleagues. */
+  noteRoomSize?(people: number): void;
   /**
    * Says hello in the agent's own voice (Gemini Live), so the first thing heard is Nova itself.
    * With a summary (an incident is open), the hello carries it: the responder hears what is
@@ -107,6 +109,7 @@ export class VoiceRoom {
     });
     stream.on("error", (err) => this.options.log("voice: incoming audio failed", { userId, error: err.message }));
     this.speakers.set(userId, { stream, decoder });
+    this.agent?.noteRoomSize?.(this.speakers.size);
     this.options.log("voice: listening to", { userId, speakers: this.speakers.size });
     if (this.speakers.size === 1) this.greetFirstSpeaker();
   }
@@ -117,6 +120,7 @@ export class VoiceRoom {
     s.stream.destroy();
     s.decoder.destroy();
     this.speakers.delete(userId);
+    this.agent?.noteRoomSize?.(this.speakers.size);
     this.mixer.remove(userId);
     this.floor.leave(userId);
     this.options.log("voice: stopped listening to", { userId, speakers: this.speakers.size });
