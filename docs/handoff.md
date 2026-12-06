@@ -493,3 +493,27 @@ move (what to do on the laptop and the world VM, the compose project name, the m
 PR) is in **[tinkercart's docs/handoff.md](https://github.com/Dawn-Of-Justice/tinkercart/blob/main/docs/handoff.md)**.
 The contract and `fixtures/` stay here. Nova gets read and write access to the new repository
 through a GitHub App: [docs/github-app.md](github-app.md).
+
+### Nova can now write fixes as pull requests on tinkercart, and two asks, 2026-12-06
+
+"Nova, fix this" (voice, text or `/fix`) starts Nova's code-fix agent: `gemini-3.1-pro-preview`
+reads tinkercart's code through the `tinkerbotics-nova` GitHub App and either opens a pull
+request on a `nova/fix-...` branch (review requested from Dawn-Of-Justice and Ayrus248: one of
+you approves and merges, Nova never merges or deploys) or explains why there is no code fix and
+raises a change request instead. It cannot touch `.github/`, `.env` files or secrets, and
+changes at most three existing files it has read.
+
+On today's code it answers `bad-deploy` correctly but not very usefully: it finds that the
+`TypeError` is thrown by the fault simulator (`checkout-api.js`, only while the fault is on) and
+recommends a rollback, because there is no real buggy code to fix.
+
+**Asks for Surya (in tinkercart):**
+
+1. **Make `bad-deploy` ship a real bug.** For example a `shop/src/pricing-rules.js` (the file the
+   error names) used by checkout when the "v42" release flag is on, whose `applyPricingRules`
+   really reads `rule.price.currency` without a guard for SKUs with no rule. Then Nova can read
+   the actual bug and open a real fix PR in the demo, and `GET /deploys` still shows v42.
+2. **Send TinkerCart's logs to Cloud Logging** (Google's Ops Agent on the VM, or Docker's
+   `gcplogs` logging driver in `docker-compose.yml`). Nova now has read access to the project's
+   logs (`roles/logging.viewer`), but the world VM only sends audit logs today, so the shop's own
+   errors are invisible to it.

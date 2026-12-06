@@ -21,6 +21,7 @@ import { buildPostmortem, buildTranscript } from "./report.ts";
 import type { Pager } from "./paging/pagerduty.ts";
 import type { GitHub } from "./changes/github.ts";
 import { draftChangeRequest, incidentFacts, issueBody, type ChangeRequest } from "./changes/cr.ts";
+import { investigate, pullRequestBody, type FixModel } from "./changes/fixer.ts";
 import type { TextModel } from "./agent/postmortem.ts";
 import { currentRunbook, type Corpus, type CorpusDocuments } from "./agent/corpus.ts";
 import { move, parseRunbook, type RunbookAction, type RunbookStep, type Walk } from "./agent/runbook.ts";
@@ -52,7 +53,13 @@ export interface PipelineDeps {
   /** Pages the on-call engineer (PagerDuty). Without it, page and unpage jobs do nothing. */
   pager?: Pager;
   /** Change requests: the model that drafts them (template without it) and GitHub to file them on. */
-  changes?: { model?: TextModel; github?: GitHub; allowSelfApprove?: boolean };
+  changes?: {
+    model?: TextModel;
+    github?: GitHub;
+    allowSelfApprove?: boolean;
+    /** The code-fix agent: a strong model that reads the repository and proposes a pull request. */
+    fixer?: { model: FixModel; name: string; reviewers?: string[] };
+  };
   /** The corpus, for the runbook navigator (runbook text). Without it, walkthroughs say runbooks are not connected. */
   corpus?: Corpus & CorpusDocuments;
 }
@@ -105,6 +112,14 @@ export interface Pipeline {
    * same steps as a real resolve (redraw, report, close the page). Null if it is not firing.
    */
   resolveManually(incidentId: number, reason: string): Promise<Incident | null>;
+  /**
+   * "Fix this": the code-fix agent investigates TinkerCart's code and opens a pull request for a
+   * person to review, or explains why there is no code fix and raises a change request instead.
+   */
+  fixIncident(request: string, userId: string, links?: { briefing?: string }): Promise<
+    | { kind: "pr"; url: string; title: string; diagnosis: string; files: string[]; incident: Incident | null; crId: number }
+    | { kind: "none"; reason: string; suggestion: string; incident: Incident | null }
+  >;
   /** Drafts a change request for the open incident (or none), pending a second engineer's approval. */
   raiseChange(request: string, userId: string): Promise<{ cr: ChangeRequest; incident: Incident | null }>;
   /**
@@ -460,6 +475,45 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         firstCheck ? `The current runbook says: ${sayable(firstCheck)} Details are in the channel.` : "No runbook check yet; details are in the channel.",
       );
       return { text: toAnswer(lines), spoken: spoken.join(" ") };
+    },
+
+    async fixIncident(request, userId, links = {}) {
+      const github = deps.changes?.github;
+      const fixer = deps.changes?.fixer;
+      if (!github || !fixer) throw new Error("the code-fix agent is not set up (GitHub App and FIX_MODEL)");
+      const incident = store.findLatestOpen();
+      const stored = incident ? store.getBriefing(incident.id) : null;
+      const facts = incidentFacts(stored ? (JSON.parse(stored) as Briefing) : null).map((f) => `${f.text} ${f.source}`);
+      const at = now().toISOString();
+      log("fix agent started", { incidentId: incident?.id, model: fixer.name });
+      const outcome = await investigate({ github, model: fixer.model, request, facts, log });
+      if (outcome.kind === "none") {
+        if (incident) store.addTurn(incident.id, { at, kind: "typed", heard: `Fix: ${request}`, said: `No safe code fix: ${outcome.reason} ${outcome.suggestion}`, sources: [], interrupted: false });
+        return { kind: "none", reason: outcome.reason, suggestion: outcome.suggestion, incident };
+      }
+      const p = outcome.proposal;
+      const branch = `nova/fix-${incident ? `incident-${incident.id}` : "change"}-${Date.now().toString(36)}`;
+      await github.commitBranch!({ base: outcome.base.sha, branch, message: `${p.title}
+
+Proposed by Nova${incident ? ` for incident #${incident.id}` : ""}. Not tested by Nova; review before merging.`, files: p.files });
+      const pr = await github.openPullRequest!({
+        head: branch,
+        base: outcome.base.branch,
+        title: p.title,
+        body: pullRequestBody({ proposal: p, incident, facts, read: outcome.read, model: fixer.name, requestedBy: userId, request, ...(links.briefing ? { briefing: links.briefing } : {}) }),
+        ...(fixer.reviewers?.length ? { reviewers: fixer.reviewers } : {}),
+      });
+      const cr = store.addChangeRequest({
+        incidentId: incident?.id ?? null,
+        requestedBy: userId,
+        request: `fix: ${request}`,
+        draft: { title: p.title, change: p.diagnosis, why: [], risk: p.risk, rollback: p.rollback, verify: p.verify, drafter: "model" },
+        at,
+      });
+      store.updateChangeRequest(cr.id, { status: "filed", issueUrl: pr.url });
+      if (incident) store.addTurn(incident.id, { at, kind: "typed", heard: `Fix: ${request}`, said: `Pull request opened for review: ${pr.url} (${p.title})`, sources: [], interrupted: false });
+      log("fix agent opened a pull request", { incidentId: incident?.id, pr: pr.url, files: p.files.map((f) => f.path) });
+      return { kind: "pr", url: pr.url, title: p.title, diagnosis: p.diagnosis, files: p.files.map((f) => f.path), incident, crId: cr.id };
     },
 
     async raiseChange(request, userId) {

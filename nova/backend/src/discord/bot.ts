@@ -52,7 +52,7 @@ function formatTurn(turn: Turn, incident: Incident | null): string {
 }
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
-type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident" | "links" | "raiseChange" | "decideChange">;
+type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident" | "links" | "raiseChange" | "decideChange" | "fixIncident">;
 
 const ASK = new SlashCommandBuilder()
   .setName("ask")
@@ -64,6 +64,11 @@ const CR = new SlashCommandBuilder()
   .setDescription("Raise a change request: Nova drafts it, a second on-call engineer approves it")
   .addStringOption((o) => o.setName("change").setDescription("What should change, e.g. roll back checkout-api to v41").setRequired(true).setMaxLength(500));
 
+const FIX = new SlashCommandBuilder()
+  .setName("fix")
+  .setDescription("Nova reads TinkerCart's code and opens a pull request for review (or says why there is no code fix)")
+  .addStringOption((o) => o.setName("what").setDescription("What to fix, e.g. the checkout errors after v42").setRequired(false).setMaxLength(500));
+
 const LISTEN = new SlashCommandBuilder()
   .setName("listen")
   .setDescription("Ask Nova a question out loud in the incident voice channel");
@@ -71,6 +76,8 @@ const LISTEN = new SlashCommandBuilder()
 const NO_PINGS = { parse: [] as never[] };
 /** A typed request for a change request: "Nova, raise a CR to roll back checkout-api". */
 export const WANTS_CR = /\b(?:raise|open|create|file|make|draft)\b[^.?!]{0,20}?\b(?:cr|change request)\b[\s:,-]*(?:to |for )?/i;
+/** A typed request for a code fix: "Nova, fix this", "write a fix for the errors", "open a PR". */
+export const WANTS_FIX = /^(?:please\s+)?(?:can you\s+|could you\s+)?(?:fix\b|write (?:a |the )?(?:code )?fix\b|patch\b|(?:open|raise|create|make) (?:a |an )?(?:pr|pull request)\b)/i;
 /** A message that starts by calling Nova by name ("Nova, ...", "hey nova", "Nova:"). */
 export const TEXT_NAME = /^\s*(?:hey\s+|hi\s+|ok\s+)?(?:nova|nova)\b[\s,:!?.-]*/i;
 /** A typed question asking for links, answered with the real ones. */
@@ -129,7 +136,7 @@ export class DiscordBot implements Delivery {
     await new REST({ version: "10" })
       .setToken(this.config.token)
       .put(Routes.applicationGuildCommands(this.config.applicationId, this.config.guildId), {
-        body: this.voice?.mode === "push" ? [ASK.toJSON(), CR.toJSON(), LISTEN.toJSON()] : [ASK.toJSON(), CR.toJSON()],
+        body: this.voice?.mode === "push" ? [ASK.toJSON(), CR.toJSON(), FIX.toJSON(), LISTEN.toJSON()] : [ASK.toJSON(), CR.toJSON(), FIX.toJSON()],
       });
 
     const ready = new Promise<void>((resolve) => this.client.once(Events.ClientReady, () => resolve()));
@@ -188,6 +195,7 @@ export class DiscordBot implements Delivery {
             },
             share: (what, question, speaker) => this.shareInChat(what, question, speaker),
             raiseChange: (request, speaker) => this.raiseChange(request, speaker ?? "voice"),
+            proposeFix: async (request, speaker) => this.fixIncident(request, speaker ?? "voice"),
             runbook: async (action) => {
               const r = await this.handlers?.runbook(action, "voice", { voice: true });
               return r
@@ -290,6 +298,55 @@ export class DiscordBot implements Delivery {
     const { cr, incident } = await this.handlers.raiseChange(request, userId);
     const message = await this.channel.send({ ...crCard(cr, incident?.id ?? null), allowedMentions: NO_PINGS });
     return `CR-${cr.id} is drafted and posted for approval: ${message.url}. A second on-call engineer approves it; then Nova files it on GitHub.`;
+  }
+
+  /**
+   * "Fix this": posts that Nova is investigating, runs the code-fix agent (up to a few minutes),
+   * then edits that message with the pull request, or with why there is no code fix and a change
+   * request for what to do instead. Returns at once with what to tell the requester.
+   */
+  fixIncident(request: string, userId: string): string {
+    const channel = this.channel;
+    if (!this.handlers || !channel) return "Nova is starting up; try again in a moment.";
+    const handlers = this.handlers;
+    const open = handlers.currentIncident();
+    const where = open ? ` for incident #${open.id}` : "";
+    void (async () => {
+      const working = await channel.send({
+        content: `🔧 Nova is working on a fix${where}: reading TinkerCart's code. Requested by <@${userId}>: "${request.slice(0, 200)}"`,
+        allowedMentions: NO_PINGS,
+      });
+      try {
+        const result = await handlers.fixIncident(request, userId, this.crLinks(open?.discordMessageId ?? null));
+        if (result.kind === "pr") {
+          await working.edit({
+            content: `🔧 Nova opened a pull request${where}. **Review it on GitHub:** a person approves and merges it; Nova does not.`,
+            embeds: [
+              {
+                title: result.title.slice(0, 256),
+                url: result.url,
+                description: result.diagnosis.slice(0, 1500),
+                color: 0x6366f1,
+                fields: [{ name: "Files changed", value: result.files.map((f) => "`" + f + "`").join("\n").slice(0, 1024) }],
+                footer: { text: "Nova · code fix · review requested from the on-call reviewers" },
+              },
+            ],
+            allowedMentions: NO_PINGS,
+          });
+        } else {
+          await working.edit({
+            content: `🔧 No safe code fix${where}: ${result.reason}\n**Instead:** ${result.suggestion}\nRaising that as a change request for approval.`,
+            allowedMentions: NO_PINGS,
+          });
+          if (result.suggestion) await this.raiseChange(result.suggestion, userId);
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        await working.edit({ content: `🔧 The fix attempt failed: ${reason}`, allowedMentions: NO_PINGS }).catch(() => {});
+        this.log("fix attempt failed", { error: reason });
+      }
+    })().catch((err) => this.log("fix attempt failed", { error: String(err) }));
+    return `Nova is investigating${where} in TinkerCart's code; the pull request, or why there is none, will be posted in #incidents in a minute or two.`;
   }
 
   private crLinks(incidentMessageId: string | null) {
@@ -448,6 +505,11 @@ export class DiscordBot implements Delivery {
       }
       const question = message.content.replace(/<@!?\d+>/g, "").replace(TEXT_NAME, "").trim() || "What is happening?";
       // "Nova, raise a CR to roll back checkout-api": a change request, not a question.
+      // "Nova, fix this" / "open a PR": the code-fix agent.
+      if (WANTS_FIX.test(question)) {
+        void message.reply({ content: this.fixIncident(question, message.author.id), allowedMentions: NO_PINGS }).catch(fail("fix"));
+        return;
+      }
       if (WANTS_CR.test(question)) {
         const request = question.replace(WANTS_CR, "").trim() || question;
         void this.raiseChange(request, message.author.id)
@@ -493,6 +555,19 @@ export class DiscordBot implements Delivery {
       const now = isResponder(this.config, after.id, after.roles.cache.keys());
       if (!was && now) this.speakerJoined(after.id);
       if (was && !now) this.speakerLeft(after.id);
+    });
+
+    // /fix: the code-fix agent.
+    this.client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.isChatInputCommand() || interaction.commandName !== "fix") return;
+      (async () => {
+        if (!this.isAllowed(interaction.user.id)) {
+          await interaction.reply({ content: "Only on-call engineers (the On-call Engineer role) can ask Nova for a fix.", flags: MessageFlags.Ephemeral });
+          return;
+        }
+        const note = this.fixIncident(interaction.options.getString("what") ?? "fix the open incident", interaction.user.id);
+        await interaction.reply({ content: note, flags: MessageFlags.Ephemeral });
+      })().catch(fail("/fix"));
     });
 
     // /cr: raise a change request.

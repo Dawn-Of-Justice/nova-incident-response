@@ -82,6 +82,8 @@ export interface LiveTools {
   share?(what: ShareKind, question: string, speaker: string | null): Promise<string>;
   /** Drafts a change request and posts it for a second engineer's approval; returns what to say. */
   raiseChange?(request: string, speaker: string | null): Promise<string>;
+  /** Starts the code-fix agent (it posts its pull request in #incidents later); returns what to say now. */
+  proposeFix?(request: string, speaker: string | null): Promise<string>;
 }
 
 export const SHARE_KINDS = ["links", "details"] as const;
@@ -101,6 +103,7 @@ What to say:
 - Never guess a cause. Say what the evidence establishes and what is still open.
 - Name sources by kind ("the alert", "the metrics"). Never read out tags like [Signal 1]; the full answer with sources is posted in the channel.
 - Never read out links, URLs, IDs, commands, queries or long numbers: they are useless when heard. When someone asks for a link (the alert, the dashboard, the runbook, a past incident), call share_in_chat with what "links". When someone asks for the details, the sources or "send me that", call share_in_chat with what "details" and their question. Then say in one short sentence that you posted it in the chat.
+- When someone asks you to fix the problem, write a fix or open a pull request, call propose_code_fix with what they want fixed; a stronger model works on it and posts the pull request in #incidents for a person to review. Say you are on it; never say it is fixed.
 - When someone asks you to raise or open a change request (a CR), or asks for a change such as a rollback "as a CR", call raise_change_request with what they want changed. Then say in one sentence that it is posted for a second engineer to approve. Never claim a change was made: people make changes, you only draft the request.
 - Say times as how long ago ("eight minutes ago") or how long ("for five minutes"), never as clock times or time zones.
 - For what the runbook says to check first, get_incident_status has it. To go through the runbook step by step, use runbook_step (below).
@@ -125,6 +128,16 @@ const TOOLS: LiveConnectConfig["tools"] = [
           type: "object",
           properties: { question: { type: "string", description: "The question being asked, in the asker's words" } },
           required: ["question"],
+        },
+      },
+      {
+        name: "propose_code_fix",
+        description:
+          "Starts an investigation of TinkerCart's code by a stronger model, which opens a pull request with a fix for a person to review (or explains why there is no code fix and raises a change request instead). It takes a minute or two and posts the result in #incidents. Use it when someone asks you to fix the problem, write a fix, or open a PR.",
+        parametersJsonSchema: {
+          type: "object",
+          properties: { request: { type: "string", description: "What they want fixed, in their words" } },
+          required: ["request"],
         },
       },
       {
@@ -569,6 +582,31 @@ export class LiveAgent {
   }
 
   /** raise_change_request posts a CR in Discord: only for talk addressed to Nova, like share_in_chat. */
+  /** Was this tool call's talk addressed to Nova? Waits briefly for the transcript; refuses (and mutes) if not. */
+  private async toolAllowed(text: string): Promise<boolean> {
+    if (!this.addressing) return true;
+    const giveUp = Date.now() + DECIDE_WAIT_MS;
+    while (!this.turn.heard.trim() && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 25));
+    if (saysNova(text)) this.turn.named = true;
+    if (this.turn.heard.trim() && this.addressed()) return true;
+    this.refusedTurn = true;
+    return false;
+  }
+
+  /** propose_code_fix starts the code-fix agent (a minute or two); Nova says it started, not that it is done. */
+  private async fixCall(call: { id?: string; name?: string; args?: Record<string, unknown> }) {
+    const request = typeof call.args?.request === "string" ? call.args.request.trim() : "";
+    if (!this.tools.proposeFix) return { id: call.id, name: call.name, response: { error: "the code-fix agent is not set up" } };
+    if (!(await this.toolAllowed(request))) return { id: call.id, name: call.name, response: { started: false, note: "That was not said to you. Do nothing and stay silent." } };
+    try {
+      const note = await this.tools.proposeFix(request || "fix the open incident", this.turn.speaker);
+      this.log("live: code fix started");
+      return { id: call.id, name: call.name, response: { started: true, note: `${note} Say in one sentence that you are on it and will post the pull request in #incidents. Do not say it is fixed.` } };
+    } catch (err) {
+      return { id: call.id, name: call.name, response: { started: false, error: err instanceof Error ? err.message : String(err) } };
+    }
+  }
+
   private async changeCall(call: { id?: string; name?: string; args?: Record<string, unknown> }) {
     const request = typeof call.args?.request === "string" ? call.args.request.trim() : "";
     if (!this.tools.raiseChange) return { id: call.id, name: call.name, response: { error: "change requests are not set up" } };
@@ -640,6 +678,7 @@ export class LiveAgent {
         if (call.name === "runbook_step") return this.runbookCall(call);
         if (call.name === "share_in_chat") return this.shareCall(call);
         if (call.name === "raise_change_request") return this.changeCall(call);
+        if (call.name === "propose_code_fix") return this.fixCall(call);
         if (call.name !== "get_incident_status") {
           return { id: call.id, name: call.name, response: { error: `unknown tool ${call.name}` } };
         }

@@ -13,6 +13,7 @@ import { createAgent } from "./agent/agent.ts";
 import { createCorpus } from "./agent/corpus.ts";
 import { createPagerDuty } from "./paging/pagerduty.ts";
 import { createGitHubApp } from "./changes/github.ts";
+import { geminiFixModel } from "./changes/fixer.ts";
 import { createEnterprise } from "./agent/enterprise.ts";
 import { createGeminiModel, createPostmortem, DEFAULT_LOCATION, DEFAULT_MODEL } from "./agent/postmortem.ts";
 import { createGoogleSpeech, DEFAULT_PHRASES } from "./voice/google.ts";
@@ -100,6 +101,19 @@ const github =
     : undefined;
 log(github ? "change requests file on GitHub" : "change requests are not filed: set the GITHUB_APP_* settings", github ? { repository: github.repository } : {});
 
+// The code-fix agent: a stronger model reads TinkerCart's code through the GitHub App and opens a
+// pull request for review (FIX_MODEL; gemini-4-* models answer only in location "us").
+const fixModelName = env.FIX_MODEL || "gemini-3.1-pro-preview";
+const fixer =
+  github && env.GCP_PROJECT_ID
+    ? {
+        model: geminiFixModel({ project: env.GCP_PROJECT_ID, location: env.FIX_LOCATION || "global", model: fixModelName }),
+        name: fixModelName,
+        reviewers: (env.FIX_REVIEWERS ?? "").split(",").map((r) => r.trim()).filter(Boolean),
+      }
+    : undefined;
+log(fixer ? "code-fix agent on" : "code-fix agent off: needs the GitHub App and GCP_PROJECT_ID", fixer ? { model: fixModelName, reviewers: fixer.reviewers } : {});
+
 // Paging the on-call engineer through PagerDuty (Events API v2): on whenever the integration key
 // is set. The page links to the Discord bridge, so it needs the Discord ids.
 const pager =
@@ -120,7 +134,7 @@ const pipeline = createPipeline({
   ...(agent ? { agent } : {}),
   ...(corpus ? { corpus } : {}),
   ...(pager ? { pager } : {}),
-  changes: { ...(flash ? { model: flash } : {}), ...(github ? { github } : {}), allowSelfApprove: env.CR_ALLOW_SELF_APPROVE === "1" },
+  changes: { ...(flash ? { model: flash } : {}), ...(github ? { github } : {}), ...(fixer ? { fixer } : {}), allowSelfApprove: env.CR_ALLOW_SELF_APPROVE === "1" },
 });
 if (bot) {
   bot.handlers = pipeline;
