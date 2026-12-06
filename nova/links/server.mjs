@@ -155,6 +155,15 @@ createServer(async (req, res) => {
   try {
     if (url.pathname === "/healthz") return send(res, 200, "ok");
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/docs" || url.pathname === "/docs/")) return await serveIndex(res);
+    // /runbooks/<runbook_id>: the current version of a runbook (alerts know the id, not the version).
+    const rb = url.pathname.match(/^\/runbooks\/([a-z0-9-]{3,60})\/?$/);
+    if (rb && (req.method === "GET" || req.method === "HEAD")) {
+      const docs = await corpusIndex();
+      const current = [...docs.entries()].find(([, d]) => d.type === "runbook" && d.runbookId === rb[1] && d.status === "current");
+      if (!current) return send(res, 404, "No current version of that runbook");
+      res.writeHead(302, { ...SAFE, location: `/docs/${current[0]}`, "cache-control": "public, max-age=60" });
+      return res.end();
+    }
     const doc = url.pathname.match(/^\/docs\/([^/]+)\/?$/);
     if (doc && (req.method === "GET" || req.method === "HEAD")) return await serveDoc(res, decodeURIComponent(doc[1]));
     return await proxyGrafana(req, res, url);
