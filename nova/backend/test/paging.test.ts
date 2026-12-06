@@ -139,3 +139,18 @@ test("redrawAll re-renders every posted briefing, and one failure does not stop 
   assert.deepEqual(await pipeline.redrawAll(), { redrawn: 1, failed: 1 });
   assert.deepEqual(edits, ["m2"]);
 });
+
+test("a stuck incident can be resolved by hand: report, page closed, Nova leaves", async () => {
+  const store = new IncidentStore(":memory:");
+  const calls: string[] = [];
+  const pager: Pager = { trigger: async (i) => void calls.push(`trigger ${i.id}`), resolve: async (i) => void calls.push(`resolve ${i.id}`) };
+  const delivery = quietDelivery();
+  const pipeline = createPipeline({ store, prometheus: noPrometheus, delivery, log: () => {}, pager });
+  await pipeline.onIntake(applyPayload(store, parseGrafanaPayload(fixtureJson("alert-firing.json"))));
+  const done = await pipeline.resolveManually(1, "test");
+  assert.equal(done?.status, "resolved");
+  assert.deepEqual(calls, ["trigger 1", "resolve 1"]);
+  assert.deepEqual(delivery.resolved, [1]);
+  assert.ok(store.get(1)!.reportPostedAt, "the report thread was posted");
+  assert.equal(await pipeline.resolveManually(1, "again"), null, "not firing any more");
+});

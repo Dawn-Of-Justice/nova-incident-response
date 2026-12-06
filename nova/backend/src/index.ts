@@ -130,7 +130,12 @@ server.listen(config.port, "0.0.0.0", () => log("nova listening", { port: config
 // The dashboard (briefs B6, B7) is a second listener on the loopback address only: the webhook
 // listener above is reachable from the world VM and must never serve it. See src/api/settings.ts.
 const dashboard = startDashboard(
-  { config, store, log, info: { agentOn: Boolean(agent), voiceMode: voice ? voiceMode : "off" }, redrawBriefings: () => pipeline.redrawAll() },
+  { config, store, log, info: { agentOn: Boolean(agent), voiceMode: voice ? voiceMode : "off" }, redrawBriefings: () => pipeline.redrawAll(),
+    resolveIncident: async (id, reason) => {
+      const incident = await pipeline.resolveManually(id, reason);
+      return incident ? { id: incident.id, status: incident.status } : null;
+    },
+  },
   process.env,
 );
 

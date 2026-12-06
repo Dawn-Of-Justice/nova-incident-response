@@ -42,6 +42,8 @@ export interface DashboardDeps {
   now?: () => Date;
   /** Re-renders every posted briefing with the current format and link rules (POST /api/redraw-briefings). */
   redrawBriefings?: () => Promise<{ redrawn: number; failed: number }>;
+  /** Resolves a stuck firing incident by hand (POST /api/incidents/<id>/resolve). */
+  resolveIncident?: (id: number, reason: string) => Promise<{ id: number; status: string } | null>;
   fetchFn?: typeof fetch;
 }
 
@@ -271,6 +273,14 @@ export function createDashboardServer(deps: DashboardDeps): Server {
     const method = req.method ?? "GET";
 
     if (path === "/healthz" && method === "GET") return send(res, 200, { ok: true });
+    const resolveMatch = /^\/api\/incidents\/(\d+)\/resolve$/.exec(path);
+    if (resolveMatch) {
+      if (method !== "POST") return send(res, 405, { error: "POST only" });
+      if (!req.headers[CSRF_HEADER]) return send(res, 403, { error: `missing ${CSRF_HEADER} header` });
+      if (!deps.resolveIncident) return send(res, 404, { error: "not available" });
+      const done = await deps.resolveIncident(Number(resolveMatch[1]), "resolved by hand from the dashboard");
+      return done ? send(res, 200, done) : send(res, 409, { error: "that incident is not firing" });
+    }
     if (path === "/api/redraw-briefings") {
       if (method !== "POST") return send(res, 405, { error: "POST only" });
       if (!req.headers[CSRF_HEADER]) return send(res, 403, { error: `missing ${CSRF_HEADER} header` });

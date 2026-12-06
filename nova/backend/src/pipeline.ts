@@ -95,6 +95,11 @@ export interface Pipeline {
   links(): { incident: Incident; lines: string[] } | null;
   /** Re-renders every posted briefing (after a format or link change); one failure does not stop the rest. */
   redrawAll(): Promise<{ redrawn: number; failed: number }>;
+  /**
+   * Resolves a firing incident whose "resolved" never arrived (Grafana sent it elsewhere): the
+   * same steps as a real resolve (redraw, report, close the page). Null if it is not firing.
+   */
+  resolveManually(incidentId: number, reason: string): Promise<Incident | null>;
   /** Keeps a spoken exchange against the open incident (for its report); null if none is open. */
   recordVoiceTurn(turn: Turn): Incident | null;
   /**
@@ -443,6 +448,19 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         firstCheck ? `The current runbook says: ${sayable(firstCheck)} Details are in the channel.` : "No runbook check yet; details are in the channel.",
       );
       return { text: toAnswer(lines), spoken: spoken.join(" ") };
+    },
+
+    async resolveManually(incidentId, reason) {
+      const incident = store.get(incidentId);
+      if (!incident || incident.status !== "firing") return null;
+      store.resolve(incident.id, now().toISOString());
+      jobs.enqueue(incident.id, "resolve");
+      jobs.enqueue(incident.id, "unpage");
+      log("incident resolved by hand", { incidentId, reason });
+      const resolved = store.get(incident.id)!;
+      notify(() => delivery.incidentResolved?.(resolved));
+      await jobs.tick();
+      return store.get(incident.id);
     },
 
     async redrawAll() {
