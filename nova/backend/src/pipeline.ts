@@ -613,7 +613,7 @@ Proposed by Nova${incident ? ` for incident #${incident.id}` : ""}. Not tested b
       const draft = await draftChangeRequest({ request, incident, facts: incidentFacts(briefing), ...(deps.changes?.model ? { model: deps.changes.model } : {}) });
       const at = now().toISOString();
       const cr = store.addChangeRequest({ incidentId: incident?.id ?? null, requestedBy: userId, request, draft, at });
-      if (incident) store.addTurn(incident.id, { at, kind: "typed", heard: `Raise a change request: ${request}`, said: `CR-${cr.id} drafted: ${draft.title}. Waiting for a second on-call engineer.`, sources: [], interrupted: false });
+      if (incident) store.addTurn(incident.id, { at, kind: "typed", heard: `Raise a change request: ${request}`, said: `CR-${cr.id} drafted: ${draft.title}. Waiting for approval.`, sources: [], interrupted: false });
       log("change request raised", { crId: cr.id, incidentId: incident?.id, drafter: draft.drafter });
       return { cr, incident };
     },

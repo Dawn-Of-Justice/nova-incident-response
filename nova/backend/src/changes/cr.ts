@@ -133,7 +133,7 @@ export function issueBody(cr: ChangeRequest, incident: Incident | null, links: {
   };
   return [
     `**Change request CR-${cr.id}**${incident ? ` for incident #${incident.id}, \`${incident.alertname}\` on \`${incident.service}\`` : ""}.`,
-    `Requested by <discord:${cr.requestedBy}>, approved by <discord:${cr.decidedBy}> (a second on-call engineer) at ${cr.decidedAt}.`,
+    `Requested by <discord:${cr.requestedBy}>, approved by <discord:${cr.decidedBy}>${cr.decidedBy === cr.requestedBy ? "" : " (a second on-call engineer)"} at ${cr.decidedAt}.`,
     "",
     "### Change",
     d.change,

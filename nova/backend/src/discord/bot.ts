@@ -85,6 +85,9 @@ export function shortDiagnosis(text: string, max = 320): string {
   return (out.trim() || `${flat.slice(0, max - 1).trimEnd()}…`);
 }
 
+/** Demo setting (CR_ALLOW_SELF_APPROVE=1): one engineer may raise and approve the same change request. */
+const SELF_APPROVE = process.env.CR_ALLOW_SELF_APPROVE === "1";
+
 /** How often Nova looks at its open pull requests on GitHub. */
 const PR_CHECK_MS = 60_000;
 
@@ -368,7 +371,7 @@ export class DiscordBot implements Delivery {
     if (!this.handlers || !this.channel) return "Nova is starting up; try again in a moment.";
     const { cr, incident } = await this.handlers.raiseChange(request, userId);
     const message = await this.channel.send({ ...crCard(cr, incident?.id ?? null), allowedMentions: NO_PINGS });
-    return `CR-${cr.id} is drafted and posted for approval: ${message.url}. A second on-call engineer approves it; then Nova files it on GitHub.`;
+    return `CR-${cr.id} is drafted and posted for approval: ${message.url}. ${SELF_APPROVE ? "An on-call engineer" : "A second on-call engineer"} approves it; then Nova files it on GitHub.`;
   }
 
   /**
@@ -791,7 +794,7 @@ export function crCard(cr: ChangeRequest, incidentId: number | null) {
   const d = cr.draft;
   const state =
     cr.status === "pending"
-      ? `Waiting for approval from an on-call engineer other than <@${cr.requestedBy}>.`
+      ? SELF_APPROVE ? "Waiting for an on-call engineer to approve." : `Waiting for approval from an on-call engineer other than <@${cr.requestedBy}>.`
       : cr.status === "filed"
         ? `Approved by <@${cr.decidedBy}> and filed: ${cr.issueUrl}`
         : cr.status === "approved"
