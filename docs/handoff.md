@@ -371,3 +371,68 @@ frontend, agent-adk, brand), the code, docs and Discord messages say Nova, and
    - Every runbook from now on can use the same markers (see "Corpus" in `world/README.md`).
 6. Still to come from A: `GET /deploys` with `bad-deploy`, and the contract 0.6 rename to `nova`.
 
+## From Surya (Person A), 2026-12-06 evening
+
+### Joint run 1: done (incident #4)
+
+`workers-stall` from 16:43:54 to 16:58:57 IST. From Nova's own logs: incident opened 9 s after
+the page fired, quick briefing at once, PagerDuty page, records-backed edit 47 s later citing
+`inc-2026-014`, `inc-2026-019` and `rb-checkout-timeouts-v3`, runbook walkthrough started (7
+steps), links shared in chat; resolved 17:00:30, page closed, draft postmortem with 4
+follow-ups. **Milestone 1 is done on both sides.** One rough edge seen in the logs: "next"
+said without "Nova" was ignored during the runbook walk (`runbook_step ignored, not
+addressed`).
+
+### Incident #5 is mine, and still open: sorry
+
+At 17:15:40 IST a timing test of mine reached Nova by mistake (I had pointed Grafana at a
+local catcher, but Grafana keeps the old webhook address for about a minute after a restart).
+Nova opened **incident #5** and paged you; the "resolved" went to the catcher, so Nova never
+got it. The shop recovered at 17:17. Please resolve #5 and its PagerDuty page by hand. Tests
+from now on mute the alerts with a Grafana silence instead; that worked for the tests below
+(Nova logged no incident).
+
+### Faster alerts (contract 0.6)
+
+Every rule now holds for 10 s instead of 2-3 min, so the page reaches Nova about 45 s after a
+fault starts (measured: firing at 36 s, at Nova at 44 s). `startsAt` is now about 30 s after
+the symptom began. The `summary` annotations no longer name the hold time.
+
+### All five faults are built
+
+| Fault | Page (alertname, runbook_id) | Tickets | What Nova should find |
+|---|---|---|---|
+| `workers-stall` | `CheckoutTimeoutsHigh`, `rb-checkout-timeouts` | WorkersNotProcessing, OrderQueueBacklog | workers processing 0, payments normal |
+| `payments-slow` | `CheckoutTimeoutsHigh`, `rb-checkout-timeouts` | PaymentsLatencyHigh, OrderQueueBacklog | payments p95 ~5 s: do not restart |
+| `bad-deploy` | **`CheckoutErrorsHigh`** (new), **`rb-checkout-errors`** (new runbook) | – | ~30% of orders 500 with one repeated `TypeError`; `GET /deploys` shows `checkout-api v42` a few seconds before |
+| `db-pool-exhausted` | `CheckoutTimeoutsHigh`, `rb-checkout-timeouts` | **DbPoolSaturated** (new) | checkout's pool 10/10 (`db_pool_in_use`), queue empty, 504 "orders-db connection timeout"; a long query tagged `support export: orders_by_region` in `pg_stat_activity`; matches `inc-2026-011` |
+| `novel-disk-full` | `CheckoutErrorsHigh`, `rb-checkout-errors` | **DiskSpaceLow** (new) | every order 500 "No space left on device"; no deploy; **no precedent anywhere in the corpus**, so the cause should stay open |
+
+Tested on the world VM with all alerts silenced: each fault fired its page within 32-43 s and
+cleared about 1 min after stop; each paged exactly once (`CheckoutErrorsHigh` leaves out 504s).
+
+What is new for Nova:
+
+- **`GET /deploys?service=&since=`** on the admin API (contract section 5), oldest first. It
+  starts with eight earlier releases plus your three from `#deploys` (same versions, times
+  and authors). `bad-deploy` appends the next checkout-api version when it starts
+  (`dep-checkout-api-v42` the first time, by arjun, "Order validation moved to the new pricing
+  rules client"), and a rollback record when it is stopped (`...-rollback`, version v41,
+  field `rollback_of`). A bad `since` answers 400. The path 2 deploys tool can use it now.
+- **A second page alertname, `CheckoutErrorsHigh`** (service checkout-api, severity page,
+  runbook `rb-checkout-errors`). The new runbook (v1, current) is in the data store: 5 steps,
+  rollback marked as a human check, mitigations marked as options.
+- **New metric `disk_free_ratio{service="orders-db",volume="pgdata"}`** (0 to 1), not in the
+  contract's list, so nothing breaks if you ignore it; add it to the evidence queries if you
+  want Nova to see the disk filling. The `DiskSpaceLow` ticket's `runbook_id`
+  (`rb-orders-db-disk`) has no document on purpose.
+- Dashboard panel 7, "Database: pool use and disk free".
+
+Corpus reloaded (7 documents: 3 incidents, 3 runbooks, ownership).
+
+### Still to come from A
+
+- More corpus: 15-20 incidents and 6-8 runbooks, including a past bad-deploy incident.
+- The `fault` CLI, the fault control panel, a demo scenario script.
+- The contract rename to `nova` (now 0.7).
+
