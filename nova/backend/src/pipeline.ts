@@ -14,7 +14,7 @@ import type { IntakeResult } from "./intake/intake.ts";
 import type { Incident, IncidentStore } from "./intake/store.ts";
 import { createJobWorker, type JobWorker, type JobWorkerOptions } from "./intake/queue.ts";
 import { formatValue, SIGNALS } from "./evidence/signals.ts";
-import { sayable, sayAlertName, sayFor, sayService, saySignal } from "./voice/audio.ts";
+import { sayable, sayAgo, sayAlertName, sayFor, sayService, saySignal } from "./voice/audio.ts";
 import type { Turn } from "./voice/live.ts";
 import { createPostmortem, type Postmortem } from "./agent/postmortem.ts";
 import { buildPostmortem, buildTranscript } from "./report.ts";
@@ -392,6 +392,27 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
     }
   }
 
+  /**
+   * Which incident a question is about: one named by number ("incident 3", "#3"); the most
+   * recent closed one for "the last / previous / earlier / resolved / closed incident"; otherwise
+   * the open one, or, with none open, the most recent of all. So Nova can talk about past
+   * incidents, not only the one firing now.
+   */
+  function pickIncident(question: string): Incident | null {
+    const all = store.list();
+    if (!all.length) return null;
+    const n = question.match(/(?:incident|#)\s*#?\s*(\d{1,5})\b/i);
+    if (n) {
+      const named = all.find((i) => i.id === Number(n[1]));
+      if (named) return named;
+    }
+    const resolved = all.filter((i) => i.status === "resolved");
+    if (/\b(last|previous|earlier|prior|resolved|closed|past|yesterday|before)\b/i.test(question) && resolved.length) {
+      return resolved[resolved.length - 1]!;
+    }
+    return store.findLatestOpen() ?? all[all.length - 1]!;
+  }
+
   return {
     jobs,
 
@@ -415,11 +436,12 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         incident = store.findByDiscordMessage(context.replyToMessageId);
         if (!incident) return null;
       } else {
-        incident = store.findLatestOpen();
+        incident = pickIncident(question);
       }
-      if (!incident) return { text: "There is no open incident right now.", spoken: "There is no open incident right now." };
+      if (!incident) return { text: "There have been no incidents yet.", spoken: "There have been no incidents yet." };
 
-      if (!context.voice) {
+      // Questions about a closed incident are answered, but not counted as follow-ups on it.
+      if (!context.voice && incident.status === "firing") {
         store.markFirstFollowup(incident.id, now().toISOString());
         store.addTurn(incident.id, { at: now().toISOString(), kind: "typed", heard: question, said: "", sources: [], interrupted: false });
         log("follow-up", { incidentId: incident.id, userId });
@@ -453,7 +475,9 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       // did not (that is what rules causes out), and where the rest is.
       const nowS = now().getTime() / 1000;
       const spokenState =
-        incident.status === "resolved" ? "now resolved" : `firing for ${sayFor(Date.parse(incident.startedAt) / 1000, nowS)}`;
+        incident.status === "resolved" && incident.resolvedAt
+          ? `resolved ${sayAgo(Date.parse(incident.resolvedAt) / 1000, nowS)}, after ${sayFor(Date.parse(incident.startedAt) / 1000, Date.parse(incident.resolvedAt) / 1000)}`
+          : `firing for ${sayFor(Date.parse(incident.startedAt) / 1000, nowS)}`;
       const spoken = [`Incident ${incident.id}, ${sayAlertName(incident.alertname)} on ${sayService(incident.service)}, ${spokenState}.`];
       try {
         const evidence = await gatherEvidence({ incident, alerts: store.alerts(incident.id), prometheus, nowMs: now().getTime() });

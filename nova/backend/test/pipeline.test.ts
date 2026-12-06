@@ -285,9 +285,23 @@ test("a spoken exchange with nothing open is not filed anywhere", async () => {
   assert.equal(pipeline.recordVoiceTurn({ heard: "hi", said: "hello", sources: [], interrupted: false }), null);
 });
 
-test("with nothing open, /ask says so", async () => {
+test("with no incidents at all, /ask says so", async () => {
   const { pipeline } = await setup();
-  assert.equal((await pipeline.ask("anything?", "u1"))!.text, "There is no open incident right now.");
+  assert.equal((await pipeline.ask("anything?", "u1"))!.text, "There have been no incidents yet.");
+});
+
+test("Nova answers about closed incidents: the last one, one by number, and the latest when none is open", async () => {
+  const { pipeline, receive, clock } = await setup();
+  await pipeline.onIntake(receive("alert-firing.json"));
+  clock.t += 10 * 60_000;
+  await pipeline.onIntake(receive("alert-resolved.json"));
+  clock.t += 5 * 60_000;
+  const latest = (await pipeline.ask("what happened?", "u1"))!;
+  assert.match(latest.text, /About incident #1[^0-9].*resolved at/, "nothing open: the most recent incident");
+  assert.match(latest.spoken, /^Incident 1, .* resolved [0-9]+ minutes ago, after [0-9]+ minutes[.]/);
+  assert.match((await pipeline.ask("tell me about the last incident", "u1"))!.text, /About incident #1[^0-9]/);
+  assert.match((await pipeline.ask("what was incident #1 about?", "u1"))!.text, /About incident #1[^0-9]/);
+  assert.match((await pipeline.ask("what about incident 99?", "u1"))!.text, /About incident #1[^0-9]/, "an unknown number falls back to the latest");
 });
 
 test("the first responder is recorded once, by reaction or voice, only while firing", async () => {
