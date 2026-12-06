@@ -6,6 +6,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AlertStatus, GrafanaAlert } from "./grafana.ts";
 import type { ChangeRequest, CrDraft, CrStatus } from "../changes/cr.ts";
+import type { PullRequestStatus } from "../changes/github.ts";
 
 export type IncidentStatus = "firing" | "resolved";
 
@@ -185,6 +186,7 @@ function toChangeRequest(row: Row): ChangeRequest {
     decidedAt: (row.decided_at as string | null) ?? null,
     issueUrl: (row.issue_url as string | null) ?? null,
     messageId: (row.message_id as string | null) ?? null,
+    prState: row.pr_state ? (JSON.parse(String(row.pr_state)) as PullRequestStatus) : null,
     createdAt: String(row.created_at),
   };
 }
@@ -249,6 +251,8 @@ export class IncidentStore {
     const columns = (this.db.prepare("PRAGMA table_info(incidents)").all() as Row[]).map((r) => String(r.name));
     if (!columns.includes("briefing_json")) this.db.exec("ALTER TABLE incidents ADD COLUMN briefing_json TEXT");
     if (!columns.includes("report_posted_at")) this.db.exec("ALTER TABLE incidents ADD COLUMN report_posted_at TEXT");
+    const crColumns = (this.db.prepare("PRAGMA table_info(change_requests)").all() as Row[]).map((r) => String(r.name));
+    if (!crColumns.includes("pr_state")) this.db.exec("ALTER TABLE change_requests ADD COLUMN pr_state TEXT");
   }
 
   close(): void {
@@ -347,6 +351,18 @@ export class IncidentStore {
     if (fields.status) this.db.prepare("UPDATE change_requests SET status = ? WHERE id = ?").run(fields.status, id);
     if (fields.issueUrl) this.db.prepare("UPDATE change_requests SET issue_url = ? WHERE id = ?").run(fields.issueUrl, id);
     if (fields.messageId) this.db.prepare("UPDATE change_requests SET message_id = ? WHERE id = ?").run(fields.messageId, id);
+  }
+
+  setPullRequestState(id: number, state: PullRequestStatus): void {
+    this.db.prepare("UPDATE change_requests SET pr_state = ? WHERE id = ?").run(JSON.stringify(state), id);
+  }
+
+  /** Code-fix pull requests that are not merged or closed yet (older ones may lack their Discord message id). */
+  openPullRequests(): ChangeRequest[] {
+    const rows = this.db
+      .prepare("SELECT * FROM change_requests WHERE status = 'filed' AND issue_url LIKE '%/pull/%' ORDER BY id")
+      .all() as Row[];
+    return rows.map(toChangeRequest).filter((cr) => !cr.prState || cr.prState.state === "open");
   }
 
   markReportPosted(id: number, at: string): void {

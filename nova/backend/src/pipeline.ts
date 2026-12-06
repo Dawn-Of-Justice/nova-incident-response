@@ -20,7 +20,7 @@ import { createPostmortem, type Postmortem } from "./agent/postmortem.ts";
 import { buildPostmortem, buildTranscript } from "./report.ts";
 import type { Pager } from "./paging/pagerduty.ts";
 import { gatherChanges, type DeploysClient, type LogsClient } from "./evidence/changes.ts";
-import type { GitHub } from "./changes/github.ts";
+import type { GitHub, PullRequestStatus } from "./changes/github.ts";
 import { draftChangeRequest, incidentFacts, issueBody, type ChangeRequest } from "./changes/cr.ts";
 import { investigate, pullRequestBody, type FixModel } from "./changes/fixer.ts";
 import type { TextModel } from "./agent/postmortem.ts";
@@ -119,10 +119,16 @@ export interface Pipeline {
    * "Fix this": the code-fix agent investigates TinkerCart's code and opens a pull request for a
    * person to review, or explains why there is no code fix and raises a change request instead.
    */
-  fixIncident(request: string, userId: string, links?: { briefing?: string }): Promise<
+  fixIncident(request: string, userId: string, links?: { briefing?: string; messageId?: string }): Promise<
     | { kind: "pr"; url: string; title: string; diagnosis: string; files: string[]; incident: Incident | null; crId: number }
     | { kind: "none"; reason: string; suggestion: string; incident: Incident | null }
   >;
+  /**
+   * Looks up every open code-fix pull request on GitHub and returns the ones whose reviews or
+   * state changed since the last look, so their Discord messages can be updated. A merge or close
+   * is also written to the incident's timeline.
+   */
+  pullRequestUpdates(): Promise<{ cr: ChangeRequest; status: PullRequestStatus }[]>;
   /** Drafts a change request for the open incident (or none), pending a second engineer's approval. */
   raiseChange(request: string, userId: string): Promise<{ cr: ChangeRequest; incident: Incident | null }>;
   /**
@@ -550,10 +556,36 @@ Proposed by Nova${incident ? ` for incident #${incident.id}` : ""}. Not tested b
         draft: { title: p.title, change: p.diagnosis, why: [], risk: p.risk, rollback: p.rollback, verify: p.verify, drafter: "model" },
         at,
       });
-      store.updateChangeRequest(cr.id, { status: "filed", issueUrl: pr.url });
+      store.updateChangeRequest(cr.id, { status: "filed", issueUrl: pr.url, ...(links.messageId ? { messageId: links.messageId } : {}) });
       if (incident) store.addTurn(incident.id, { at, kind: "typed", heard: `Fix: ${request}`, said: `Pull request opened for review: ${pr.url} (${p.title})`, sources: [], interrupted: false });
       log("fix agent opened a pull request", { incidentId: incident?.id, pr: pr.url, files: p.files.map((f) => f.path) });
       return { kind: "pr", url: pr.url, title: p.title, diagnosis: p.diagnosis, files: p.files.map((f) => f.path), incident, crId: cr.id };
+    },
+
+    async pullRequestUpdates() {
+      const github = deps.changes?.github;
+      if (!github?.pullRequest) return [];
+      const changed: { cr: ChangeRequest; status: PullRequestStatus }[] = [];
+      for (const cr of store.openPullRequests()) {
+        const number = Number(cr.issueUrl?.match(/\/pull\/(\d+)/)?.[1]);
+        if (!number) continue;
+        try {
+          const status = await github.pullRequest(number);
+          if (JSON.stringify(status) === JSON.stringify(cr.prState)) continue;
+          store.setPullRequestState(cr.id, status);
+          if (cr.incidentId && status.state !== "open") {
+            const said = status.state === "merged"
+              ? `Pull request merged by ${status.by ?? "someone"}${status.approvedBy.length ? ` (approved by ${status.approvedBy.join(", ")})` : ""}: ${cr.issueUrl}`
+              : `Pull request closed without merging${status.by ? ` by ${status.by}` : ""}: ${cr.issueUrl}`;
+            store.addTurn(cr.incidentId, { at: now().toISOString(), kind: "typed", heard: "GitHub", said, sources: [], interrupted: false });
+          }
+          log("pull request changed", { crId: cr.id, pr: cr.issueUrl, state: status.state, approvedBy: status.approvedBy });
+          changed.push({ cr: { ...cr, prState: status }, status });
+        } catch (err) {
+          log("pull request check failed", { crId: cr.id, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      return changed;
     },
 
     async raiseChange(request, userId) {

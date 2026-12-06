@@ -21,6 +21,15 @@ export interface Issue {
   url: string;
 }
 
+/** Where a pull request stands: the latest review of each person counts. */
+export interface PullRequestStatus {
+  state: "open" | "merged" | "closed";
+  /** Who merged it, or closed it without merging */
+  by: string | null;
+  approvedBy: string[];
+  changesRequestedBy: string[];
+}
+
 export interface GitHub {
   readonly repository: string;
   createIssue(issue: { title: string; body: string; labels?: string[] }): Promise<Issue>;
@@ -34,6 +43,21 @@ export interface GitHub {
   commitBranch?(input: { base: string; branch: string; message: string; files: { path: string; content: string }[] }): Promise<{ sha: string }>;
   /** A pull request from `head` into `base`, with review requested from people (best effort). */
   openPullRequest?(input: { head: string; base: string; title: string; body: string; reviewers?: string[] }): Promise<Issue>;
+  /** Reviews and merge state of a pull request. */
+  pullRequest?(number: number): Promise<PullRequestStatus>;
+}
+
+/** The latest APPROVED / CHANGES_REQUESTED review of each person; comments do not change it, a dismissal clears it. */
+export function reviewVerdicts(reviews: { user?: { login?: string } | null; state: string }[]): { approvedBy: string[]; changesRequestedBy: string[] } {
+  const latest = new Map<string, string>();
+  for (const r of reviews) {
+    const who = r.user?.login;
+    if (!who) continue;
+    if (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED") latest.set(who, r.state);
+    else if (r.state === "DISMISSED") latest.delete(who);
+  }
+  const of = (state: string) => [...latest].filter(([, s]) => s === state).map(([who]) => who);
+  return { approvedBy: of("APPROVED"), changesRequestedBy: of("CHANGES_REQUESTED") };
 }
 
 const API = "https://api.github.com";
@@ -117,6 +141,16 @@ export function createGitHubApp(settings: GitHubSettings): GitHub {
       const pr = await json<{ number: number; html_url: string }>("POST", `${repo}/pulls`, { head, base, title, body, maintainer_can_modify: true });
       if (reviewers?.length) await call("POST", `${repo}/pulls/${pr.number}/requested_reviewers`, { reviewers }).catch(() => undefined);
       return { number: pr.number, url: pr.html_url };
+    },
+    async pullRequest(number) {
+      const pr = await json<{ state: string; merged: boolean; merged_by?: { login: string } | null }>("GET", `${repo}/pulls/${number}`);
+      const reviews = await json<{ user?: { login?: string } | null; state: string }[]>("GET", `${repo}/pulls/${number}/reviews?per_page=100`);
+      let by: string | null = pr.merged_by?.login ?? null;
+      if (pr.state === "closed" && !pr.merged) {
+        const issue = await json<{ closed_by?: { login: string } | null }>("GET", `${repo}/issues/${number}`).catch(() => null);
+        by = issue?.closed_by?.login ?? null;
+      }
+      return { state: pr.merged ? "merged" : pr.state === "closed" ? "closed" : "open", by, ...reviewVerdicts(reviews) };
     },
     async createIssue({ title, body, labels }) {
       let res = await call("POST", `/repos/${settings.repository}/issues`, { title, body, ...(labels?.length ? { labels } : {}) });

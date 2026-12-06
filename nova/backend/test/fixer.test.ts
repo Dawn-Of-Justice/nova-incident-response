@@ -144,3 +144,52 @@ test("TinkerCart's staging files are hidden from the agent: not listed, not read
   const existing = new Map(Object.keys(files).map((p) => [p, 1]));
   assert.match(checkProposal({ title: "t", diagnosis: "d", risk: "r", rollback: "b", verify: "v", files: [{ path: "control/src/agent.js", content: "y" }] }, existing, new Map([["control/src/agent.js", "x"]]))!, /may not be changed/);
 });
+
+test("reviews: each person's latest verdict counts; comments do not change it and a dismissal clears it", async () => {
+  const { reviewVerdicts } = await import("../src/changes/github.ts");
+  const v = reviewVerdicts([
+    { user: { login: "salo" }, state: "CHANGES_REQUESTED" },
+    { user: { login: "salo" }, state: "APPROVED" },
+    { user: { login: "salo" }, state: "COMMENTED" },
+    { user: { login: "surya" }, state: "APPROVED" },
+    { user: { login: "surya" }, state: "DISMISSED" },
+    { user: { login: "asha" }, state: "CHANGES_REQUESTED" },
+  ]);
+  assert.deepEqual(v, { approvedBy: ["salo"], changesRequestedBy: ["asha"] });
+});
+
+test("a merged pull request is reported once, written to the timeline, and no longer watched", async () => {
+  const store = new IncidentStore(":memory:");
+  const delivery: Delivery = { post: async () => "m1", edit: async () => {}, postInThread: async () => {} };
+  let status: import("../src/changes/github.ts").PullRequestStatus = { state: "open", by: null, approvedBy: [], changesRequestedBy: [] };
+  let looks = 0;
+  const github = { ...fakeGitHub([]), pullRequest: async () => (looks++, status) };
+  const model = scripted([
+    [{ name: "read_file", args: { path: "shop/src/pricing.js" } }],
+    [{ name: "propose_fix", args: { title: "Fall back", diagnosis: "d", files: [{ path: "shop/src/pricing.js", content: FIXED }], risk: "r", rollback: "b", verify: "v" } }],
+  ]);
+  const pipeline = createPipeline({ store, prometheus: { queryRange: async () => [] } as never, delivery, log: () => {}, changes: { github, fixer: { model, name: "m" } } });
+  await pipeline.onIntake(applyPayload(store, parseGrafanaPayload(fixtureJson("alert-firing.json"))));
+  await pipeline.fixIncident("fix", "asha", { messageId: "card1" });
+  assert.equal((await pipeline.pullRequestUpdates()).length, 1, "the first look is a change");
+  assert.equal((await pipeline.pullRequestUpdates()).length, 0, "nothing new");
+  status = { state: "open", by: null, approvedBy: ["salo", "surya"], changesRequestedBy: [] };
+  assert.deepEqual((await pipeline.pullRequestUpdates()).map((u) => u.status.approvedBy), [["salo", "surya"]]);
+  status = { state: "merged", by: "surya", approvedBy: ["salo", "surya"], changesRequestedBy: [] };
+  const [merged] = await pipeline.pullRequestUpdates();
+  assert.equal(merged!.cr.messageId, "card1");
+  assert.ok(store.turns(1).some((t) => /Pull request merged by surya \(approved by salo, surya\)/.test(t.said)));
+  const before = looks;
+  assert.equal((await pipeline.pullRequestUpdates()).length, 0);
+  assert.equal(looks, before, "a merged pull request is not looked up again");
+});
+
+test("the card says approved, changes requested, merged or closed", async () => {
+  const { pullRequestNote } = await import("../src/discord/bot.ts");
+  const s = (state: "open" | "merged" | "closed", by: string | null, approvedBy: string[], changesRequestedBy: string[] = []) => ({ state, by, approvedBy, changesRequestedBy });
+  assert.equal(pullRequestNote(s("open", null, []), 8), null);
+  assert.match(pullRequestNote(s("open", null, ["salo"]), 8)!.content, /incident #8 is \*\*approved by salo\*\*, waiting for someone to merge/);
+  assert.match(pullRequestNote(s("open", null, [], ["surya"]), 8)!.content, /Changes requested\*\* on the pull request for incident #8 by surya/);
+  assert.match(pullRequestNote(s("merged", "surya", ["salo", "surya"]), 8)!.content, /^✅ The pull request for incident #8 was \*\*merged\*\* by surya \(approved by salo, surya\)/);
+  assert.match(pullRequestNote(s("closed", "salo", []), null)!.content, /closed without merging\*\* by salo/);
+});

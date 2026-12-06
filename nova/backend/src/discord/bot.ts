@@ -32,6 +32,7 @@ import { VoiceRoom } from "../voice/room.ts";
 import { geminiAddressee } from "../voice/addressee.ts";
 import type { MessageJson } from "./format.ts";
 import type { ChangeRequest } from "../changes/cr.ts";
+import type { PullRequestStatus } from "../changes/github.ts";
 import { linkSettingsFrom } from "../links.ts";
 
 export interface VoiceProviders {
@@ -53,7 +54,40 @@ function formatTurn(turn: Turn, incident: Incident | null): string {
 }
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
-type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident" | "links" | "raiseChange" | "decideChange" | "fixIncident">;
+type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident" | "links" | "raiseChange" | "decideChange" | "fixIncident" | "pullRequestUpdates">;
+
+/** How often Nova looks at its open pull requests on GitHub. */
+const PR_CHECK_MS = 60_000;
+
+/**
+ * The text over a code-fix pull request's card, for where the pull request stands now, and the
+ * card's colour. Null while it is open with no reviews: the first text still holds.
+ */
+export function pullRequestNote(status: PullRequestStatus, incidentId: number | null): { content: string; color: number; footer: string } | null {
+  const pr = `the pull request${incidentId ? ` for incident #${incidentId}` : ""}`;
+  const approved = status.approvedBy.length ? `approved by ${status.approvedBy.join(", ")}` : "";
+  if (status.state === "merged") {
+    return {
+      content: `✅ ${pr[0]!.toUpperCase()}${pr.slice(1)} was **merged**${status.by ? ` by ${status.by}` : ""}${approved ? ` (${approved})` : ""}. Deploying it is still a person's call; Nova does not deploy.`,
+      color: 0x22c55e,
+      footer: "Nova · code fix · merged",
+    };
+  }
+  if (status.state === "closed") {
+    return { content: `✖️ ${pr[0]!.toUpperCase()}${pr.slice(1)} was **closed without merging**${status.by ? ` by ${status.by}` : ""}.`, color: 0x6b7280, footer: "Nova · code fix · closed" };
+  }
+  if (status.changesRequestedBy.length) {
+    return {
+      content: `🔧 **Changes requested** on ${pr} by ${status.changesRequestedBy.join(", ")}${approved ? `; ${approved}` : ""}. Not merged.`,
+      color: 0xf59e0b,
+      footer: "Nova · code fix · changes requested",
+    };
+  }
+  if (approved) {
+    return { content: `🔧 ${pr[0]!.toUpperCase()}${pr.slice(1)} is **${approved}**, waiting for someone to merge it; Nova does not merge.`, color: 0x3b82f6, footer: "Nova · code fix · approved, not merged yet" };
+  }
+  return null;
+}
 
 const ASK = new SlashCommandBuilder()
   .setName("ask")
@@ -150,6 +184,7 @@ export class DiscordBot implements Delivery {
     const voiceLog = await this.client.channels.fetch(this.config.voiceLogChannelId).catch(() => null);
     if (voiceLog?.isSendable()) this.voiceLog = voiceLog;
     else this.log("discord: cannot post in the voice log channel; using the incident channel", { channel: this.config.voiceLogChannelId });
+    this.watchPullRequests();
     this.log("discord ready", { bot: this.client.user?.tag, channel: this.config.incidentChannelId, voice: this.voice?.mode ?? "off" });
 
     // Load every member once, so role checks are instant; role changes then arrive as events.
@@ -324,7 +359,7 @@ export class DiscordBot implements Delivery {
         allowedMentions: NO_PINGS,
       });
       try {
-        const result = await handlers.fixIncident(request, userId, this.crLinks(open?.discordMessageId ?? null));
+        const result = await handlers.fixIncident(request, userId, { ...this.crLinks(open?.discordMessageId ?? null), messageId: working.id });
         if (result.kind === "pr") {
           await working.edit({
             content: `🔧 Nova opened a pull request${where}. **Review it on GitHub:** a person approves and merges it; Nova does not.`,
@@ -420,6 +455,37 @@ export class DiscordBot implements Delivery {
     if (!this.channel) throw new Error("Discord bot not started");
     const sent = await this.channel.send(message);
     return sent.id;
+  }
+
+  /** Every minute: updates the card of each code-fix pull request whose reviews or state changed. */
+  private watchPullRequests(): void {
+    let busy = false;
+    const check = async () => {
+      if (busy || !this.handlers || !this.channel || !("messages" in this.channel)) return;
+      busy = true;
+      try {
+        for (const { cr, status } of await this.handlers.pullRequestUpdates()) {
+          const note = pullRequestNote(status, cr.incidentId);
+          if (!note) continue;
+          // Pull requests opened before Nova kept the card's id: find the card by its link.
+          const message = cr.messageId
+            ? await this.channel.messages.fetch(cr.messageId).catch(() => null)
+            : (await this.channel.messages.fetch({ limit: 100 }).catch(() => null))?.find((m) => m.author.id === this.client.user?.id && m.embeds.some((e) => e.url === cr.issueUrl)) ?? null;
+          if (!message) continue;
+          await message.edit({
+            content: note.content,
+            embeds: message.embeds.map((e) => ({ ...e.toJSON(), color: note.color, footer: { text: note.footer } })),
+            allowedMentions: NO_PINGS,
+          });
+        }
+      } catch (err) {
+        this.log("pull request watch failed", { error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        busy = false;
+      }
+    };
+    setInterval(() => void check(), PR_CHECK_MS).unref();
+    void check();
   }
 
   async edit(messageId: string, message: MessageJson): Promise<void> {

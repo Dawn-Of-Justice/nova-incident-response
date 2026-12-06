@@ -10,6 +10,7 @@
 import type { Briefing } from "../agent/briefing.ts";
 import type { TextModel } from "../agent/postmortem.ts";
 import type { Incident } from "../intake/store.ts";
+import type { PullRequestStatus } from "./github.ts";
 
 export interface CrReason {
   text: string;
@@ -42,6 +43,8 @@ export interface ChangeRequest {
   decidedAt: string | null;
   issueUrl: string | null;
   messageId: string | null;
+  /** For a code-fix pull request: where it stood when Nova last looked (null before the first look) */
+  prState: PullRequestStatus | null;
   createdAt: string;
 }
 

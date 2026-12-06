@@ -131,7 +131,7 @@ test("typed change requests are recognised, and the request is what follows", ()
 
 test("the issue body cites each reason's record and says Nova does not make changes", () => {
   const body = issueBody(
-    { id: 4, incidentId: 2, requestedBy: "asha", request: "roll back", status: "approved", decidedBy: "ravi", decidedAt: "2026-12-06T12:00:00Z", issueUrl: null, messageId: null, createdAt: "", draft: { title: "Roll back", change: "Roll back.", why: [{ text: "Seen in August.", source: "[inc-2026-014]" }], risk: "r", rollback: "b", verify: "v", drafter: "model" } },
+    { id: 4, incidentId: 2, requestedBy: "asha", request: "roll back", status: "approved", decidedBy: "ravi", decidedAt: "2026-12-06T12:00:00Z", issueUrl: null, messageId: null, prState: null, createdAt: "", draft: { title: "Roll back", change: "Roll back.", why: [{ text: "Seen in August.", source: "[inc-2026-014]" }], risk: "r", rollback: "b", verify: "v", drafter: "model" } },
     null,
     { records: (id) => `https://links.example/docs/${id}` },
   );
