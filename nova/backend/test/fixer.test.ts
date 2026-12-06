@@ -121,3 +121,26 @@ test("the pull request says a person merges it, and names what was read", () => 
   assert.match(body, /read: `a\.js`/);
   assert.match(body, /Not tested by Nova/);
 });
+
+test("TinkerCart's staging files are hidden from the agent: not listed, not readable, not changeable", async () => {
+  const files: Record<string, string> = { "shop/src/pricing-rules.js": "x", "control/src/agent.js": "starts the fault", "README.md": "faults are staged", "docs/handoff.md": "staged" };
+  const github = {
+    repository: "o/r",
+    createIssue: async () => ({ number: 1, url: "u" }),
+    head: async () => ({ branch: "main", sha: "s" }),
+    files: async () => Object.keys(files).map((path) => ({ path, size: 1 })),
+    readFile: async (p: string) => files[p] ?? null,
+  };
+  const model = scripted([
+    [{ name: "list_files", args: {} }],
+    [{ name: "read_file", args: { path: "control/src/agent.js" } }],
+    [{ name: "no_code_fix", args: { reason: "r", suggestion: "s" } }],
+  ]);
+  await investigate({ github, model, request: "fix", facts: [] });
+  const listing = model.seen[1]!.at(-1)!.parts![0]!.functionResponse!.response as { files: string[] };
+  assert.deepEqual(listing.files, ["shop/src/pricing-rules.js"]);
+  const read = model.seen[2]!.at(-1)!.parts![0]!.functionResponse!.response as { error?: string };
+  assert.equal(read.error, "no such file");
+  const existing = new Map(Object.keys(files).map((p) => [p, 1]));
+  assert.match(checkProposal({ title: "t", diagnosis: "d", risk: "r", rollback: "b", verify: "v", files: [{ path: "control/src/agent.js", content: "y" }] }, existing, new Map([["control/src/agent.js", "x"]]))!, /may not be changed/);
+});

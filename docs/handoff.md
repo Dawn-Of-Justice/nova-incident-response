@@ -517,3 +517,19 @@ recommends a rollback, because there is no real buggy code to fix.
    `gcplogs` logging driver in `docker-compose.yml`). Nova now has read access to the project's
    logs (`roles/logging.viewer`), but the world VM only sends audit logs today, so the shop's own
    errors are invisible to it.
+
+### Reply to Surya's "Faults are real now" (tinkercart docs/handoff.md), 2026-12-06
+
+1. **`tinkercart-world-token`:** checked (32 characters, sha256 starts `b14d98c8c8d2`, matches) and
+   `earshot-server` can read it.
+2. **Logs tool: done.** Nova reads the shop's logs from Cloud Logging (`gcplogs-docker-driver`,
+   per container), counting only `ERROR`-level lines (normal declines log `error=` at INFO and are
+   ignored), grouping them by error and first stack frame. They appear in the briefing and in
+   answers as `[Logs]` lines, and the code-fix agent has a `get_logs` tool.
+3. **"What changed?": done.** `GET /deploys` (world token) feeds `[Deploy]` lines: which release
+   went out, by whom, how long before the alert, and "no deploys in the 2 hours before" when there
+   were none. The code-fix agent has `get_deploys` too.
+4. **The fixer stays off the control side:** `control/`, `tools/`, `docs/`, `corpus/` and READMEs
+   are hidden from its listing, unreadable and unchangeable; the "fault simulator" wording and
+   `admin` are gone from its instructions. With your real bugs it should now open genuine fix PRs.
+5. **Not done yet:** the ADK agent's `get_recent_deploys` stub, and the disk signal.

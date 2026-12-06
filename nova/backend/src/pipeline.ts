@@ -19,6 +19,7 @@ import type { Turn } from "./voice/live.ts";
 import { createPostmortem, type Postmortem } from "./agent/postmortem.ts";
 import { buildPostmortem, buildTranscript } from "./report.ts";
 import type { Pager } from "./paging/pagerduty.ts";
+import { gatherChanges, type DeploysClient, type LogsClient } from "./evidence/changes.ts";
 import type { GitHub } from "./changes/github.ts";
 import { draftChangeRequest, incidentFacts, issueBody, type ChangeRequest } from "./changes/cr.ts";
 import { investigate, pullRequestBody, type FixModel } from "./changes/fixer.ts";
@@ -46,6 +47,8 @@ export interface PipelineDeps {
   now?: () => Date;
   /** Gemini Enterprise: past incidents and runbooks. Without it, briefings stay evidence-only. */
   agent?: BriefingAgent;
+  /** "What changed?": TinkerCart's deploy history and the shop's logs. Each is optional. */
+  observe?: { deploys?: DeploysClient; logs?: LogsClient };
   /** Retry timing for the job queue; tests shorten it. */
   jobs?: Pick<JobWorkerOptions, "backoffMs" | "pollMs">;
   /** The postmortem draft after resolve. Without it, the deterministic parts are posted and follow-ups say why they are missing. */
@@ -186,6 +189,12 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         try {
           const evidence = await gatherEvidence({ incident, alerts, prometheus, nowMs: now().getTime() });
           briefing = { ...fromEvidence(evidence, alerts[0]?.dashboardUrl ?? ""), ...(deps.agent ? { consulting: true } : {}) };
+          // What changed, and what the service is logging: cited lines after the signals.
+          const changes = await gatherChanges({ incident, ...(deps.observe ?? {}), nowMs: now().getTime(), budgetMs: 2_500 });
+          if (changes.lines.length) {
+            briefing.sections["What is happening"] = [...(briefing.sections["What is happening"] ?? []), ...changes.lines];
+            briefing.sources = [...briefing.sources, ...changes.sources];
+          }
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
           log("briefing failed, posting the alert's own facts", { incidentId: incident.id, error: reason });
@@ -483,6 +492,13 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
         const evidence = await gatherEvidence({ incident, alerts: store.alerts(incident.id), prometheus, nowMs: now().getTime() });
         lines.push(...evidence.signals.map((s) => `• ${s.text} ${s.tag}`));
         if (evidence.sequence) lines.push(evidence.sequence);
+        const changes = await gatherChanges({ incident, ...(deps.observe ?? {}), nowMs: now().getTime(), budgetMs: 3_000 });
+        if (changes.lines.length) lines.push("What changed, and what the logs say:", ...changes.lines.map((l) => "• " + l));
+        // Spoken: a deploy close before the alert, or else the top error, in a few words.
+        const recentDeploy = changes.lines.find((l) => l.endsWith("[Deploy]") && /(just before the alert|\b([1-9]|[12]\d|30) minutes before the alert)/.test(l));
+        const topError = changes.lines.find((l) => l.endsWith("[Logs]") && !l.startsWith("No errors"));
+        if (recentDeploy) spoken.push(sayable(recentDeploy.replace(/: “.*$/, ".").replace(/: ".*$/, ".")));
+        else if (topError) spoken.push("The top error in the logs is " + sayable(topError.replace(/^.*?logged “/, "").replace(/”.*$/, "").replace(/ at .*$/, "")) + ".");
         const say = (id: string) => SIGNALS.find((spec) => spec.id === id)!;
         const moved = evidence.signals.filter((s) => s.summary.status === "changed").slice(0, 2);
         const steady = evidence.signals.find((s) => s.summary.status === "steady");
@@ -510,7 +526,7 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       const facts = incidentFacts(stored ? (JSON.parse(stored) as Briefing) : null).map((f) => `${f.text} ${f.source}`);
       const at = now().toISOString();
       log("fix agent started", { incidentId: incident?.id, model: fixer.name });
-      const outcome = await investigate({ github, model: fixer.model, request, facts, log });
+      const outcome = await investigate({ github, model: fixer.model, request, facts, log, ...(deps.observe ? { observe: deps.observe } : {}), nowMs: now().getTime() });
       if (outcome.kind === "none") {
         if (incident) store.addTurn(incident.id, { at, kind: "typed", heard: `Fix: ${request}`, said: `No safe code fix: ${outcome.reason} ${outcome.suggestion}`, sources: [], interrupted: false });
         return { kind: "none", reason: outcome.reason, suggestion: outcome.suggestion, incident };

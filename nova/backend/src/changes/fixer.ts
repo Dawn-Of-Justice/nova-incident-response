@@ -10,6 +10,7 @@
 
 import { GoogleGenAI, type Content, type FunctionCall } from "@google/genai";
 import type { GitHub } from "./github.ts";
+import { groupErrors, type DeploysClient, type LogsClient } from "../evidence/changes.ts";
 
 export interface FixProposal {
   title: string;
@@ -33,14 +34,18 @@ const MAX_TURNS = 16;
 const MAX_READS = 14;
 const MAX_FILES_CHANGED = 3;
 const MAX_FILE_CHARS = 60_000;
-const FORBIDDEN = [/^\.github\//, /(^|\/)\.env(\.|$)/, /secret/i, /credential/i, /\.pem$/, /(^|\/)package-lock\.json$/];
-const SKIP_IN_LISTING = [/(^|\/)node_modules\//, /\.(png|jpe?g|gif|ico|svg|woff2?|lock)$/i, /(^|\/)package-lock\.json$/];
+// TinkerCart's staging machinery and its docs (control/, tools/, docs/, corpus/, READMEs) would
+// tell the agent the incident is staged: hidden from listings, unreadable, unchangeable. The agent
+// investigates the shop's code like an engineer at a real company would.
+const STAGING = [/^control\//, /^tools\//, /^docs\//, /^corpus\//, /(^|\/)README\.md$/i];
+const FORBIDDEN = [/^\.github\//, /(^|\/)\.env(\.|$)/, /secret/i, /credential/i, /\.pem$/, /(^|\/)package-lock\.json$/, ...STAGING];
+const SKIP_IN_LISTING = [/(^|\/)node_modules\//, /\.(png|jpe?g|gif|ico|svg|woff2?|lock)$/i, /(^|\/)package-lock\.json$/, ...STAGING];
 
-export const FIX_SYSTEM = `You are Nova's code-fix engineer for TinkerCart, a small online shop (Node.js services: checkout-api, order-workers, payments-gateway, admin; Postgres, Redis; Prometheus and Grafana). An incident is open and an on-call engineer asked for a fix. You are given the incident's facts, each with its source tag.
+export const FIX_SYSTEM = `You are Nova's code-fix engineer for TinkerCart, a small online shop (Node.js services: checkout-api, order-workers, payments-gateway; Postgres, Redis; Prometheus and Grafana). An incident is open and an on-call engineer asked for a fix. You are given the incident's facts, each with its source tag.
 
 Work like a careful senior engineer:
-1. Use list_files and read_file to find the code involved. Read before you conclude; do not guess file contents.
-2. Decide whether a code change in this repository fixes the cause. If the cause is outside the code (a payment provider slowdown, a full disk, load), or the error is injected on purpose by the fault simulator (code that throws only when a fault is active), or rolling back a release is the right answer, call no_code_fix with the reason and what to do instead.
+1. Start from the evidence: get_logs shows the errors and the stack frame where the code broke, get_deploys shows what was released when. Then use list_files and read_file to read the code involved. Read before you conclude; do not guess file contents.
+2. Decide whether a code change in this repository fixes the cause. If the cause is outside the code (a payment provider slowdown, a full disk, load), call no_code_fix with the reason and what to do instead. If a release caused it, a code fix PR is still useful, but say in the diagnosis that rolling back is the immediate mitigation.
 3. Otherwise call propose_fix with the smallest safe change: whole new contents of each changed file (at most 3), keeping the existing style. Never weaken validation, error handling or security, never touch CI workflows, secrets or .env files, never add dependencies.
 Ground the diagnosis in what you read and in the facts; say what is still uncertain. Never claim the fix was tested.`;
 
@@ -56,6 +61,20 @@ const TOOLS = [
         name: "read_file",
         description: "Returns the full text of one file in the repository.",
         parametersJsonSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      },
+      {
+        name: "get_logs",
+        description: "Returns a TinkerCart service's recent ERROR log lines (newest first), with stack traces that name the file and function. Services: checkout-api, order-workers, payments-gateway, orders-db, order-queue.",
+        parametersJsonSchema: {
+          type: "object",
+          properties: { service: { type: "string" }, minutes: { type: "number", description: "How far back, default 30" } },
+          required: ["service"],
+        },
+      },
+      {
+        name: "get_deploys",
+        description: "Returns TinkerCart's releases in the last few hours (service, version, time, author, summary, rollbacks).",
+        parametersJsonSchema: { type: "object", properties: { hours: { type: "number", description: "How far back, default 6" } } },
       },
       {
         name: "propose_fix",
@@ -133,6 +152,9 @@ export async function investigate(input: {
   facts: string[];
   log?: (message: string, fields?: Record<string, unknown>) => void;
   deadlineMs?: number;
+  /** Logs and deploys for the get_logs / get_deploys tools (answered "not available" without them) */
+  observe?: { deploys?: DeploysClient; logs?: LogsClient };
+  nowMs?: number;
 }): Promise<FixOutcome> {
   const { github, model } = input;
   if (!github.head || !github.files || !github.readFile) throw new Error("the GitHub client cannot read the repository");
@@ -179,7 +201,7 @@ export async function investigate(input: {
       } else if (name === "read_file") {
         const path = str(args.path);
         if (read.length >= MAX_READS && !originals.has(path)) response = { error: `read limit reached (${MAX_READS} files): decide now` };
-        else if (!existing.has(path)) response = { error: "no such file" };
+        else if (!existing.has(path) || STAGING.some((re) => re.test(path))) response = { error: "no such file" };
         else {
           const text = originals.get(path) ?? (await github.readFile(path, base.sha));
           if (text === null) response = { error: "not a text file" };
@@ -191,6 +213,22 @@ export async function investigate(input: {
             response = { path, content: text.length > MAX_FILE_CHARS ? `${text.slice(0, MAX_FILE_CHARS)}\n… (truncated)` : text };
           }
         }
+      } else if (name === "get_logs") {
+        const service = str(args.service);
+        const minutes = Math.min(Math.max(Number(args.minutes) || 30, 1), 240);
+        if (!input.observe?.logs) response = { error: "logs are not available" };
+        else {
+          const since = new Date((input.nowMs ?? Date.now()) - minutes * 60_000).toISOString();
+          const lines = await input.observe.logs.lines(service, since, { errorsOnly: true, limit: 60 }).catch((err: unknown) => {
+            throw new Error(`logs: ${err instanceof Error ? err.message : String(err)}`);
+          });
+          const groups = groupErrors(lines);
+          response = { service, errors: groups.slice(0, 5).map((g) => ({ error: g.example, count: g.count, first: g.first, last: g.last })), recent: lines.slice(0, 8).map((l) => l.text) };
+        }
+      } else if (name === "get_deploys") {
+        const hours = Math.min(Math.max(Number(args.hours) || 6, 1), 72);
+        if (!input.observe?.deploys) response = { error: "deploy history is not available" };
+        else response = { deploys: await input.observe.deploys.deploys(new Date((input.nowMs ?? Date.now()) - hours * 3600_000).toISOString()) };
       } else if (name === "propose_fix") {
         const proposal: FixProposal = {
           title: str(args.title).slice(0, 100),

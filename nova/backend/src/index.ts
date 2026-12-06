@@ -13,6 +13,7 @@ import { createAgent } from "./agent/agent.ts";
 import { createCorpus } from "./agent/corpus.ts";
 import { createPagerDuty } from "./paging/pagerduty.ts";
 import { createGitHubApp } from "./changes/github.ts";
+import { createDeploysClient, createLogsClient } from "./evidence/changes.ts";
 import { geminiFixModel } from "./changes/fixer.ts";
 import { createEnterprise } from "./agent/enterprise.ts";
 import { createGeminiModel, createPostmortem, DEFAULT_LOCATION, DEFAULT_MODEL } from "./agent/postmortem.ts";
@@ -114,6 +115,14 @@ const fixer =
     : undefined;
 log(fixer ? "code-fix agent on" : "code-fix agent off: needs the GitHub App and GCP_PROJECT_ID", fixer ? { model: fixModelName, reviewers: fixer.reviewers } : {});
 
+// "What changed?": TinkerCart's deploy history (admin API, world token) and the shop's logs in
+// Cloud Logging. Either may be missing; briefings and answers then leave that part out.
+const observe = {
+  ...(env.WORLD_URL && env.WORLD_TOKEN ? { deploys: createDeploysClient({ url: env.WORLD_URL, token: env.WORLD_TOKEN }) } : {}),
+  ...(env.GCP_PROJECT_ID && env.SHOP_LOGS !== "off" ? { logs: createLogsClient({ project: env.GCP_PROJECT_ID }) } : {}),
+};
+log("what changed", { deploys: Boolean(observe.deploys), logs: Boolean(observe.logs) });
+
 // Paging the on-call engineer through PagerDuty (Events API v2): on whenever the integration key
 // is set. The page links to the Discord bridge, so it needs the Discord ids.
 const pager =
@@ -134,6 +143,7 @@ const pipeline = createPipeline({
   ...(agent ? { agent } : {}),
   ...(corpus ? { corpus } : {}),
   ...(pager ? { pager } : {}),
+  observe,
   changes: { ...(flash ? { model: flash } : {}), ...(github ? { github } : {}), ...(fixer ? { fixer } : {}), allowSelfApprove: env.CR_ALLOW_SELF_APPROVE === "1" },
 });
 if (bot) {

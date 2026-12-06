@@ -1,0 +1,182 @@
+// "What changed?" and "what is it saying?": the two things an engineer checks right after the
+// graphs. Deploys come from TinkerCart's release history (GET /deploys on the admin API, with the
+// world token); errors come from the shop's own logs in Cloud Logging (Docker's gcplogs driver).
+// Both become cited lines for the briefing and for answers: [Deploy] and [Logs].
+
+import { GoogleAuth } from "google-auth-library";
+import { hhmm } from "./summarise.ts";
+
+export interface Deploy {
+  id: string;
+  service: string;
+  version: string;
+  /** When it went out (ISO, UTC) */
+  at: string;
+  author?: string;
+  summary?: string;
+  /** Set on a rollback: the id of the release it undid */
+  rollback_of?: string;
+}
+
+export interface DeploysClient {
+  deploys(sinceIso: string, service?: string): Promise<Deploy[]>;
+}
+
+export interface LogLine {
+  at: string;
+  service: string;
+  text: string;
+}
+
+export interface LogsClient {
+  /** The service's log lines since a time, newest first; only errors when errorsOnly. */
+  lines(service: string, sinceIso: string, options?: { errorsOnly?: boolean; limit?: number }): Promise<LogLine[]>;
+}
+
+export function createDeploysClient(settings: { url: string; token: string; fetch?: typeof fetch; timeoutMs?: number }): DeploysClient {
+  const doFetch = settings.fetch ?? fetch;
+  const base = settings.url.replace(/\/+$/, "");
+  return {
+    async deploys(sinceIso, service) {
+      const q = new URLSearchParams({ since: sinceIso, ...(service ? { service } : {}) });
+      const res = await doFetch(`${base}/deploys?${q}`, { headers: { "X-World-Token": settings.token }, signal: AbortSignal.timeout(settings.timeoutMs ?? 4_000) });
+      if (!res.ok) throw new Error(`deploy history: ${res.status}`);
+      const body = (await res.json()) as Deploy[] | { deploys?: Deploy[] };
+      return Array.isArray(body) ? body : (body.deploys ?? []);
+    },
+  };
+}
+
+/** The container name a TinkerCart service logs under (Docker compose project "world"). */
+export const containerOf = (service: string) => `/world-${service}-1`;
+
+export function createLogsClient(settings: { project: string; logName?: string; timeoutMs?: number }): LogsClient {
+  const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/logging.read"] });
+  const logName = settings.logName ?? "gcplogs-docker-driver";
+  return {
+    async lines(service, sinceIso, options = {}) {
+      const filter = [
+        `logName="projects/${settings.project}/logs/${logName}"`,
+        `jsonPayload.container.name="${containerOf(service)}"`,
+        `timestamp>="${sinceIso}"`,
+        // The level is the second word ("<time> ERROR <service> ..."): normal declines log error="..." at INFO.
+        ...(options.errorsOnly ? [String.raw`jsonPayload.message=~"^\S+\s+ERROR\s"`] : []),
+      ].join(" AND ");
+      const client = await auth.getClient();
+      const res = await client.request<{ entries?: { timestamp: string; jsonPayload?: { message?: string } }[] }>({
+        url: "https://logging.googleapis.com/v2/entries:list",
+        method: "POST",
+        data: { resourceNames: [`projects/${settings.project}`], filter, orderBy: "timestamp desc", pageSize: options.limit ?? 200 },
+        timeout: settings.timeoutMs ?? 5_000,
+      });
+      return (res.data.entries ?? []).map((e) => ({ at: e.timestamp, service, text: String(e.jsonPayload?.message ?? "").trim() })).filter((l) => l.text);
+    },
+  };
+}
+
+export interface ErrorGroup {
+  /** The error without times, ids and numbers: what makes errors "the same" */
+  signature: string;
+  /** One real line, for quoting */
+  example: string;
+  count: number;
+  first: string;
+  last: string;
+}
+
+/**
+ * Groups error lines by what they say, ignoring times, ids and numbers. TinkerCart's lines look
+ * like `<time> ERROR <service> <message> key=value ... error="..." at="..."`: the error text and
+ * the first stack frame are the signature when present.
+ */
+export function groupErrors(lines: LogLine[]): ErrorGroup[] {
+  const groups = new Map<string, ErrorGroup>();
+  for (const l of lines) {
+    if (!/^\S+\s+ERROR\s/.test(l.text)) continue;
+    // Quoted values may hold escaped quotes (error="could not extend file \"base/16384\""); the
+    // stack in at="..." lists frames separated by " < ": the first frame is where it broke.
+    const unquote = (v: string | undefined) => v?.replace(/\\"/g, '"');
+    const err = unquote(l.text.match(/error="((?:[^"\\]|\\.)*)"/)?.[1]);
+    const at = unquote(l.text.match(/\bat="((?:[^"\\]|\\.)*)"/)?.[1])?.split(/\s+<\s+|\s*[|;]\s*|\\n|\n/)[0];
+    const core = err ? `${err}${at ? ` at ${at}` : ""}` : l.text.replace(/^\S+\s+ERROR\s+\S+\s+/, "");
+    const signature = core
+      .replace(/\b(ord|dep|req|job)_[A-Za-z0-9]+\b/g, "$1_…")
+      .replace(/\b[0-9a-f]{8,}\b/gi, "…")
+      .replace(/\b\d+(\.\d+)?(ms|s)?\b/g, "N")
+      .trim()
+      .slice(0, 240);
+    const g = groups.get(signature);
+    if (g) {
+      g.count++;
+      if (l.at < g.first) g.first = l.at;
+      if (l.at > g.last) g.last = l.at;
+    } else groups.set(signature, { signature, example: core.slice(0, 300), count: 1, first: l.at, last: l.at });
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count);
+}
+
+const at = (iso: string) => hhmm(Date.parse(iso) / 1000);
+function before(aIso: string, bIso: string): string {
+  const s = Math.round((Date.parse(bIso) - Date.parse(aIso)) / 1000);
+  if (s < 0) return `${Math.round(-s / 60)} minutes after the alert`;
+  if (s < 90) return "just before the alert";
+  return `${Math.round(s / 60)} minutes before the alert`;
+}
+
+/** Deploys worth mentioning for an alert: any service, from two hours before to now, newest first. */
+export function deployLines(deploys: Deploy[], alertStartIso: string, service: string): string[] {
+  if (!deploys.length) return [`No deploys of any service in the 2 hours before the alert. [Deploy]`];
+  const sorted = [...deploys].sort((a, b) => b.at.localeCompare(a.at));
+  return sorted.slice(0, 3).map((d) => {
+    const what = d.rollback_of ? `rolled back to ${d.version}` : `${d.version} was deployed`;
+    const own = d.service === service ? "" : " (a different service from the alert's)";
+    return `${d.service} ${what}${d.author ? ` by ${d.author}` : ""} at ${at(d.at)}, ${before(d.at, alertStartIso)}${own}${d.summary ? `: "${d.summary}"` : ""}. [Deploy]`;
+  });
+}
+
+/** The service's most frequent errors since the alert window began. */
+export function logLines(groups: ErrorGroup[], service: string, sinceIso: string): string[] {
+  if (!groups.length) return [`No errors in ${service}'s logs since ${at(sinceIso)}. [Logs]`];
+  return groups.slice(0, 2).map((g) => {
+    const text = g.example.replace(/file:\/\/\/app\//g, "");
+    const when = at(g.first) === at(g.last) ? `at ${at(g.first)}` : `between ${at(g.first)} and ${at(g.last)}`;
+    return `${service} logged “${text}” ${g.count} time${g.count === 1 ? "" : "s"} ${when}. [Logs]`;
+  });
+}
+
+/**
+ * The change and log lines for an incident, gathered in parallel within a time budget. A source
+ * that is not configured, fails or is slow is left out; the briefing never waits long for it.
+ */
+export async function gatherChanges(input: {
+  incident: { service: string; startedAt: string; resolvedAt: string | null };
+  deploys?: DeploysClient;
+  logs?: LogsClient;
+  nowMs: number;
+  budgetMs?: number;
+}): Promise<{ lines: string[]; sources: { tag: string; title: string }[] }> {
+  const { incident } = input;
+  const alertStart = incident.startedAt;
+  const deploySince = new Date(Date.parse(alertStart) - 2 * 3600_000).toISOString();
+  // Logs from a few minutes before the alert (startsAt is about 30 s after the symptom) to its end.
+  const logSince = new Date(Date.parse(alertStart) - 10 * 60_000).toISOString();
+  const budget = <T>(p: Promise<T>) =>
+    Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("too slow")), input.budgetMs ?? 3_000))]);
+  const [d, l] = await Promise.allSettled([
+    input.deploys ? budget(input.deploys.deploys(deploySince)) : Promise.reject(new Error("off")),
+    input.logs ? budget(input.logs.lines(incident.service, logSince, { errorsOnly: true, limit: 300 })) : Promise.reject(new Error("off")),
+  ]);
+  const lines: string[] = [];
+  const sources: { tag: string; title: string }[] = [];
+  if (d.status === "fulfilled") {
+    const upTo = incident.resolvedAt ?? new Date(input.nowMs).toISOString();
+    lines.push(...deployLines(d.value.filter((x) => x.at <= upTo), alertStart, incident.service));
+    sources.push({ tag: "[Deploy]", title: "TinkerCart deploy history" });
+  }
+  if (l.status === "fulfilled") {
+    const upTo = incident.resolvedAt ? Date.parse(incident.resolvedAt) + 5 * 60_000 : input.nowMs;
+    lines.push(...logLines(groupErrors(l.value.filter((x) => Date.parse(x.at) <= upTo)), incident.service, logSince));
+    sources.push({ tag: "[Logs]", title: `${incident.service} logs (Cloud Logging)` });
+  }
+  return { lines, sources };
+}

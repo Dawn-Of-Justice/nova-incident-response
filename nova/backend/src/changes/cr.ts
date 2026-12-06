@@ -47,7 +47,7 @@ export interface ChangeRequest {
 
 const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
-const TAG = /\[(Alert|Signal \d+|(?:inc|rb|own|dep)-[a-z0-9-]+)\]/g;
+const TAG = /\[(Alert|Signal \d+|Deploy|Logs|(?:inc|rb|own|dep)-[a-z0-9-]+)\]/g;
 
 /** The incident's facts, one per line, each ending in its source tag: what the draft may use. */
 export function incidentFacts(briefing: Briefing | null): { text: string; source: string }[] {
