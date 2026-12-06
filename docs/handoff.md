@@ -430,6 +430,12 @@ What is new for Nova:
 
 Corpus reloaded (7 documents: 3 incidents, 3 runbooks, ownership).
 
+### Fault control panel
+
+`http://<world>:8081/panel` (through the SSH tunnel in `world/README.md`): start and stop any
+of the five faults with a click, with a countdown, and see recent deploys. It uses the same
+admin API and `WORLD_TOKEN`, so nothing changes for Nova. Handy for the demo video.
+
 ### Still to come from A
 
 - More corpus: 15-20 incidents and 6-8 runbooks, including a past bad-deploy incident.
