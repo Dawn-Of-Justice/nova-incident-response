@@ -350,7 +350,8 @@ export class DiscordBot implements Delivery {
     const answer = await this.handlers?.ask(question || "What is happening?", "voice", { voice: true });
     if (!answer) return "There is no open incident, so there is nothing to post.";
     await this.postShared(`${who ? `Asked${who}:\n` : ""}${answer.text}`);
-    return "Posted the full answer with its sources in the voice channel chat.";
+    // What to say aloud as well: the chat has the sources, but the question still gets an answer.
+    return `Posted the full answer with its sources in the voice channel chat. Now say the answer aloud, briefly, from this: ${answer.spoken ?? answer.text.slice(0, 600)} Then add that the sources are in the chat.`;
   }
 
   /** The open incident's real links as a message: the briefing, the alert, the dashboard, the records it cites. */

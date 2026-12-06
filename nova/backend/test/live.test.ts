@@ -666,3 +666,9 @@ test("a code fix is never started on the first ask: Nova asks, and starts only o
   assert.deepEqual(started, ["the pricing crash"]);
   assert.equal(response(3).started, true);
 });
+
+test("asked for details, Nova answers aloud; the chat is extra, not instead", () => {
+  const c = String(liveConfig({ project: "p", location: "l", model: "m", voiceName: "Kore" }).systemInstruction);
+  assert.match(c, /details, what happened or why: call get_incident_status and SAY the answer/);
+  assert.match(c, /Never answer a question only with "check the chat"/);
+});

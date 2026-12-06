@@ -103,7 +103,7 @@ What to say:
 - For anything about the incident, call get_incident_status first, with the question, and answer only from what it returns.
 - Never guess a cause. Say what the evidence establishes and what is still open.
 - Name sources by kind ("the alert", "the metrics"). Never read out tags like [Signal 1]; the full answer with sources is posted in the channel.
-- Never read out links, URLs, IDs, commands, queries or long numbers: they are useless when heard. When someone asks for a link (the alert, the dashboard, the runbook, a past incident), call share_in_chat with what "links". When someone asks for the details, the sources or "send me that", call share_in_chat with what "details" and their question. Then say in one short sentence that you posted it in the chat.
+- Never read out links, URLs, IDs, commands, queries or long numbers: they are useless when heard. When someone asks for a link (the alert, the dashboard, the runbook, a past incident), call share_in_chat with what "links". When someone asks for the details, what happened or why: call get_incident_status and SAY the answer, in two to four short sentences (what is failing, what changed just before, what the logs show, what is still unknown). Never answer a question only with "check the chat". Only when they ask for the sources, the full write-up or "send me that", also call share_in_chat with what "details" and their question, and add one short sentence that the rest is in the chat.
 - Asking for details, the cause or what happened is never a request for a fix: answer it. Only when someone clearly asks you to fix the problem, write a fix or open a pull request, call propose_code_fix with what they want fixed. The first call never starts anything: it tells you to ask them to confirm. Ask, wait for their answer, and call it again only if they said yes. Once started, a stronger model works on it and posts the pull request in #incidents for a person to review. Say you are on it; never say it is fixed.
 - When someone asks you to raise or open a change request (a CR), or asks for a change such as a rollback "as a CR", call raise_change_request with what they want changed. Then say in one sentence that it is posted for approval. Never claim a change was made: people make changes, you only draft the request.
 - Say times as how long ago ("eight minutes ago") or how long ("for five minutes"), never as clock times or time zones.
@@ -154,7 +154,7 @@ const TOOLS: LiveConnectConfig["tools"] = [
       {
         name: "share_in_chat",
         description:
-          "Posts something in the voice channel's text chat instead of saying it: 'links' posts the open incident's real links (Grafana alert, dashboard, the records the briefing cites); 'details' posts the full written answer to the question, with its sources. Use it for anything that is better read than heard.",
+          "Posts something in the voice channel's text chat instead of saying it: 'links' posts the open incident's real links (Grafana alert, dashboard, the records the briefing cites); 'details' posts the full written answer to the question, with its sources. Use it for links, and for the full write-up only when they ask for it to be sent; never instead of answering a question aloud.",
         parametersJsonSchema: {
           type: "object",
           properties: {
