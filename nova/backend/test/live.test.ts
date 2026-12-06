@@ -505,3 +505,17 @@ test("share_in_chat posts only for talk addressed to Nova, and returns what to s
   assert.equal(shared.length, 1, "nothing posted for talk not addressed to Nova");
   assert.equal(gemini.last.toolResponses[1].functionResponses[0].response.shared, false);
 });
+
+test("Gemini's silence marker is not a reply: nothing is posted for '<no speech detected>'", async () => {
+  const { agent, gemini, got } = agentWith();
+  await agent.start();
+  gemini.say({ serverContent: { inputTranscription: { text: "Hi, Nova." } } });
+  gemini.say({ serverContent: { outputTranscription: { text: "<no speech detected>" } } });
+  gemini.say({ serverContent: { turnComplete: true } });
+  assert.equal(got.turns.length, 0);
+});
+
+test("the instruction says to answer whenever named, even a greeting", () => {
+  const c = liveConfig({ project: "p", location: "l", model: "m", voiceName: "Kore" });
+  assert.match(String(c.systemInstruction), /Never stay silent when you are named/);
+});

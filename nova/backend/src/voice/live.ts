@@ -91,6 +91,7 @@ export const SYSTEM_INSTRUCTION = `You are Nova, the incident assistant for Tink
 
 When to speak:
 - Speak only when someone addresses you (for example "Nova, ...") or clearly asks you something about the incident, or, during a runbook walkthrough, says next, repeat, back or done. Otherwise stay silent. Never comment on their conversation.
+- When someone says your name, always answer out loud, even if it is only a greeting or a check that you can hear them ("Hi Nova", "Nova, can you hear me?"): one short, friendly sentence, and offer what you can do for the incident. Never stay silent when you are named.
 - If someone talks while you are speaking, stop and listen.
 
 What to say:
@@ -451,7 +452,8 @@ export class LiveAgent {
     const turn = this.turn;
     this.turn = newTurn();
     this.refusedTurn = false;
-    const said = turn.said.trim();
+    // Gemini writes markers such as "<no speech detected>" when it chose to stay silent: not a reply.
+    const said = turn.said.replace(/<[^<>]{1,40}>/g, "").trim();
     if (!said) return;
     const heard = turn.heard.trim();
     if (this.addressing && turn.gate === "mute") {
