@@ -12,6 +12,7 @@
 // with Direct VPC egress for private addresses only. No dependencies: Node's own fetch and http.
 
 import { createServer } from "node:http";
+import { renderDoc, renderIndex } from "./render.mjs";
 
 const PORT = Number(process.env.PORT || 8080);
 const BUCKET = process.env.CORPUS_BUCKET || "hackathon-510415-tinkercart-corpus";
@@ -52,7 +53,18 @@ async function corpusIndex() {
     const uri = String(row.content?.uri ?? "");
     const prefix = `gs://${BUCKET}/`;
     if (!row.id || !uri.startsWith(prefix)) continue;
-    docs.set(String(row.id), { object: uri.slice(prefix.length), title: String(row.structData?.title ?? row.id), status: row.structData?.status });
+    const s = row.structData ?? {};
+    docs.set(String(row.id), {
+      object: uri.slice(prefix.length),
+      title: String(s.title ?? row.id),
+      type: s.doc_type,
+      status: s.status,
+      service: s.service,
+      owner: s.owner,
+      date: s.date,
+      runbookId: s.runbook_id,
+      version: s.version,
+    });
   }
   index = { docs, at: Date.now() };
   return docs;
@@ -72,27 +84,26 @@ function send(res, status, body, headers = {}) {
   res.end(body);
 }
 
-const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
-const BANNER = `<div style="font:13px/1.4 system-ui,sans-serif;background:#1E1B4B;color:#fff;padding:8px 14px">
-<strong>TinkerCart records</strong> · a fictional company built for the Nova demo · read-only</div>`;
-
 async function serveDoc(res, id) {
   if (!/^[a-z0-9][a-z0-9-]{1,60}$/.test(id)) return send(res, 404, "Not found");
-  const doc = (await corpusIndex()).get(id);
+  const docs = await corpusIndex();
+  const doc = docs.get(id);
   if (!doc) return send(res, 404, "No such record");
-  let html = await readObject(doc.object);
-  html = /<body[^>]*>/i.test(html) ? html.replace(/<body[^>]*>/i, (m) => `${m}${BANNER}`) : `${BANNER}${html}`;
-  send(res, 200, html, { "content-type": "text/html; charset=utf-8", "content-security-policy": DOC_CSP, "cache-control": "public, max-age=300" });
+  const html = await readObject(doc.object);
+  // A superseded runbook points to the current version of the same runbook.
+  const current =
+    doc.type === "runbook" && doc.status === "superseded"
+      ? [...docs.entries()].map(([cid, d]) => ({ id: cid, ...d })).find((d) => d.runbookId === doc.runbookId && d.status === "current")
+      : undefined;
+  send(res, 200, renderDoc(html, { id, type: doc.type, current }), {
+    "content-type": "text/html; charset=utf-8",
+    "content-security-policy": DOC_CSP,
+    "cache-control": "public, max-age=300",
+  });
 }
 
 async function serveIndex(res) {
-  const docs = await corpusIndex();
-  const items = [...docs.entries()].map(([id, d]) => `<li><a href="/docs/${escape(id)}">${escape(d.title)}</a> <code>${escape(id)}</code>${d.status ? ` · ${escape(d.status)}` : ""}</li>`).join("");
-  send(res, 200, `<!doctype html><meta charset="utf-8"><title>Nova · TinkerCart records</title>${BANNER}<ul style="font:15px/1.6 system-ui,sans-serif">${items}</ul>`, {
-    "content-type": "text/html; charset=utf-8",
-    "content-security-policy": DOC_CSP,
-  });
+  send(res, 200, renderIndex(await corpusIndex()), { "content-type": "text/html; charset=utf-8", "content-security-policy": DOC_CSP, "cache-control": "public, max-age=120" });
 }
 
 // --- Grafana's public dashboard, and only that ----------------------------------------------
