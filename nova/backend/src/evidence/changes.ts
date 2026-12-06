@@ -123,15 +123,67 @@ function before(aIso: string, bIso: string): string {
   return `${Math.round(s / 60)} minutes before the alert`;
 }
 
-/** Deploys worth mentioning for an alert: any service, from two hours before to now, newest first. */
+/** Releases of one service less than this apart are one story ("deployed, rolled back, deployed again"). */
+const CHAIN_GAP_MS = 30 * 60_000;
+
+/** Splits one service's deploys (oldest first) into runs of releases close together; newest run first. */
+function chains(deploys: Deploy[]): Deploy[][] {
+  const runs: Deploy[][] = [];
+  for (const d of deploys) {
+    const last = runs.at(-1);
+    if (last && Date.parse(d.at) - Date.parse(last.at(-1)!.at) <= CHAIN_GAP_MS) last.push(d);
+    else runs.push([d]);
+  }
+  return runs.reverse();
+}
+
+/**
+ * Deploys worth mentioning for an alert: any service, from two hours before to now. Releases of
+ * a service close together become one line, in order; the alert's own latest release comes first, then
+ * the rest, newest first. At most three lines.
+ */
 export function deployLines(deploys: Deploy[], alertStartIso: string, service: string): string[] {
   if (!deploys.length) return [`No deploys of any service in the 2 hours before the alert. [Deploy]`];
-  const sorted = [...deploys].sort((a, b) => b.at.localeCompare(a.at));
-  return sorted.slice(0, 3).map((d) => {
-    const what = d.rollback_of ? `rolled back to ${d.version}` : `${d.version} was deployed`;
-    const own = d.service === service ? "" : " (a different service from the alert's)";
-    return `${d.service} ${what}${d.author ? ` by ${d.author}` : ""} at ${at(d.at)}, ${before(d.at, alertStartIso)}${own}${d.summary ? `: "${d.summary}"` : ""}. [Deploy]`;
+  const byService = new Map<string, Deploy[]>();
+  for (const d of [...deploys].sort((a, b) => a.at.localeCompare(b.at))) byService.set(d.service, [...(byService.get(d.service) ?? []), d]);
+  const runs = [...byService.values()].flatMap(chains);
+  // The alert service's latest run first (chains() lists each service's newest run first), then the rest, newest first.
+  const lead = runs.find((r) => r[0]!.service === service);
+  const rest = runs.filter((r) => r !== lead).sort((a, b) => b.at(-1)!.at.localeCompare(a.at(-1)!.at));
+  runs.splice(0, runs.length, ...(lead ? [lead] : []), ...rest);
+  return runs.slice(0, 3).map((run) => {
+    const last = run.at(-1)!;
+    const own = last.service === service ? "" : " (a different service from the alert's)";
+    const step = (d: Deploy, withBy: boolean) => `${d.rollback_of ? `rolled back to ${d.version}` : `${d.version} was deployed`}${withBy && d.author ? ` by ${d.author}` : ""} at ${at(d.at)}`;
+    if (run.length === 1) return `${last.service} ${step(last, true)}, ${before(last.at, alertStartIso)}${own}${last.summary ? `: "${last.summary}"` : ""}. [Deploy]`;
+    const authors = [...new Set(run.map((d) => d.author).filter(Boolean))];
+    const steps = run.map((d) => step(d, false).replace(" was deployed", " deployed"));
+    const summary = [...run].reverse().find((d) => !d.rollback_of)?.summary;
+    return `${last.service}: ${steps.join(", then ")}${authors.length ? ` (by ${authors.join(", ")})` : ""}; the last ${before(last.at, alertStartIso)}${own}${summary ? `: "${summary}"` : ""}. [Deploy]`;
   });
+}
+
+/** A release of the alert's service that went out shortly before the alert, and the version before it. */
+export interface Suspect {
+  service: string;
+  version: string;
+  previous: string | null;
+  at: string;
+}
+
+/** The alert's service's latest release, if it went out within the hour before the alert (or since). */
+export function suspectDeploy(deploys: Deploy[], alertStartIso: string, service: string): Suspect | null {
+  const own = deploys.filter((d) => d.service === service).sort((a, b) => a.at.localeCompare(b.at));
+  const last = own.at(-1);
+  if (!last || last.rollback_of) return null;
+  if (Date.parse(alertStartIso) - Date.parse(last.at) > 60 * 60_000) return null;
+  return { service, version: last.version, previous: own.at(-2)?.version ?? null, at: last.at };
+}
+
+/** What to do next when a release looks like the trigger: roll back, or a code fix. */
+export function nextStepFor(s: Suspect): string {
+  const back = s.previous ? `roll it back to ${s.previous}` : "roll it back";
+  return `${s.service} ${s.version} went out shortly before the alert: ${back} (**Roll back** raises a change request for a second engineer to approve), or press **Fix this** for a code fix. [Deploy]`;
 }
 
 /** The service's most frequent errors since the alert window began. */
@@ -154,7 +206,7 @@ export async function gatherChanges(input: {
   logs?: LogsClient;
   nowMs: number;
   budgetMs?: number;
-}): Promise<{ lines: string[]; sources: { tag: string; title: string }[] }> {
+}): Promise<{ lines: string[]; sources: { tag: string; title: string }[]; suspect?: Suspect }> {
   const { incident } = input;
   const alertStart = incident.startedAt;
   const deploySince = new Date(Date.parse(alertStart) - 2 * 3600_000).toISOString();
@@ -168,15 +220,18 @@ export async function gatherChanges(input: {
   ]);
   const lines: string[] = [];
   const sources: { tag: string; title: string }[] = [];
+  let suspect: Suspect | null = null;
   if (d.status === "fulfilled") {
     const upTo = incident.resolvedAt ?? new Date(input.nowMs).toISOString();
-    lines.push(...deployLines(d.value.filter((x) => x.at <= upTo), alertStart, incident.service));
+    const inWindow = d.value.filter((x) => x.at <= upTo);
+    lines.push(...deployLines(inWindow, alertStart, incident.service));
     sources.push({ tag: "[Deploy]", title: "TinkerCart deploy history" });
+    suspect = suspectDeploy(inWindow, alertStart, incident.service);
   }
   if (l.status === "fulfilled") {
     const upTo = incident.resolvedAt ? Date.parse(incident.resolvedAt) + 5 * 60_000 : input.nowMs;
     lines.push(...logLines(groupErrors(l.value.filter((x) => Date.parse(x.at) <= upTo)), incident.service, logSince));
     sources.push({ tag: "[Logs]", title: `${incident.service} logs (Cloud Logging)` });
   }
-  return { lines, sources };
+  return { lines, sources, ...(suspect ? { suspect } : {}) };
 }

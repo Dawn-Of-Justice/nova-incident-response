@@ -18,10 +18,69 @@ export interface EmbedJson {
   timestamp: string;
 }
 
+export interface ButtonJson {
+  type: 2;
+  /** 1 primary, 2 secondary, 3 success, 4 danger, 5 link */
+  style: 1 | 2 | 3 | 4 | 5;
+  label: string;
+  custom_id?: string;
+  url?: string;
+}
+
 export interface MessageJson {
   content: string;
   embeds: EmbedJson[];
+  /** Action rows of buttons; an empty list removes them */
+  components?: { type: 1; components: ButtonJson[] }[];
   allowedMentions: { parse: never[] };
+}
+
+/** The buttons under a firing incident's briefing (the bot adds "Join voice"); none once resolved. */
+export function incidentButtons(incident: Incident, briefing: Briefing): NonNullable<MessageJson["components"]> {
+  if (incident.status === "resolved") return [];
+  const r = briefing.rollback;
+  const rollback = r && `inc:rollback:${incident.id}:${r.service}:${r.from}:${r.to}`;
+  return [
+    {
+      type: 1,
+      components: [
+        { type: 2, style: 1, label: "Fix this", custom_id: `inc:fix:${incident.id}` },
+        rollback && rollback.length <= 100
+          ? { type: 2, style: 2, label: clip(`Roll back to ${r!.to}`, 80), custom_id: rollback }
+          : { type: 2, style: 2, label: "Raise a CR", custom_id: `inc:cr:${incident.id}` },
+        { type: 2, style: 3, label: "Resolve", custom_id: `inc:resolve:${incident.id}` },
+      ],
+    },
+  ];
+}
+
+const STEADY = /^(.+?) is steady at about (.+?)\.\s*(\[Signal \d+\])$/;
+const CHANGE_TAG = /\[(Deploy|Logs)\]$/;
+const SIGNAL_TAG = /\[Signal \d+\]$/;
+
+/**
+ * "What is happening" in reading order: the alert, then what changed and what the logs say, then
+ * the signals that moved, then one "Normal:" line for the steady ones (they rule causes out, but
+ * need not take a line each), then anything else.
+ */
+export function happeningForDisplay(lines: string[]): string[] {
+  if (!lines.length) return lines;
+  const [first, ...rest] = lines;
+  const changes = rest.filter((l) => CHANGE_TAG.test(l));
+  const steady = rest.map((l) => l.match(STEADY)).filter((m): m is RegExpMatchArray => !!m);
+  const others = rest.filter((l) => !CHANGE_TAG.test(l) && !STEADY.test(l));
+  const moved = others.filter((l) => SIGNAL_TAG.test(l));
+  const tail = others.filter((l) => !SIGNAL_TAG.test(l));
+  const normal = steady.length
+    ? [`Normal: ${steady.map((m) => `${m[1]![0]!.toLowerCase()}${m[1]!.slice(1)} (about ${m[2]}) ${m[3]}`).join("; ")}.`]
+    : [];
+  return [first!, ...changes, ...moved, ...normal, ...tail];
+}
+
+/** With a next step already shown, a runbook step that only says "check recent deploys" says it is done. */
+function firstCheckForDisplay(lines: string[], briefing: Briefing): string[] {
+  if (!briefing.nextStep) return lines;
+  return lines.map((l) => (/\bdeploy/i.test(l) && !/roll ?back/i.test(l) ? `Recent deploys: listed above. ${(l.match(/\[[^\]]+\]$/) ?? [""])[0]}`.trim() : l));
 }
 
 export const COLORS = {
@@ -79,8 +138,12 @@ export function toMessage(incident: Incident, briefing: Briefing, alertLink = ""
 
   const fields: EmbedJson["fields"] = [];
   for (const heading of SECTION_HEADINGS) {
-    const lines = briefing.sections[heading];
-    if (lines?.length) fields.push({ name: heading, value: bullets(lines) });
+    let lines = briefing.sections[heading];
+    if (!lines?.length) continue;
+    if (heading === "What is happening") lines = happeningForDisplay(lines);
+    if (heading === "First check now") lines = firstCheckForDisplay(lines, briefing);
+    fields.push({ name: heading, value: bullets(lines) });
+    if (heading === "What is happening" && briefing.nextStep && !resolved) fields.push({ name: "Suggested next step", value: clip(briefing.nextStep, 1024) });
   }
   if (briefing.stillOpen.length) fields.push({ name: "Still open", value: bullets(briefing.stillOpen) });
   if (briefing.sources.length) {
@@ -117,6 +180,7 @@ export function toMessage(incident: Incident, briefing: Briefing, alertLink = ""
       ? `Resolved: ${incident.alertname} on ${incident.service}`
       : `Page: ${incident.alertname} on ${incident.service}`,
     embeds: [embed],
+    components: incidentButtons(incident, briefing),
     // Never ping anyone from a briefing.
     allowedMentions: { parse: [] },
   };

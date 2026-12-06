@@ -181,6 +181,8 @@ export function withRecords(base: Briefing, verified: Verified): Briefing {
     sections: { "What is happening": base.sections["What is happening"] ?? [], ...verified.sections },
     stillOpen: [...new Set(stillOpen)],
     sources: [...base.sources, ...docSources],
+    ...(base.nextStep ? { nextStep: base.nextStep } : {}),
+    ...(base.rollback ? { rollback: base.rollback } : {}),
   };
 }
 

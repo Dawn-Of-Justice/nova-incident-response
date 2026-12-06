@@ -19,7 +19,7 @@ import type { Turn } from "./voice/live.ts";
 import { createPostmortem, type Postmortem } from "./agent/postmortem.ts";
 import { buildPostmortem, buildTranscript } from "./report.ts";
 import type { Pager } from "./paging/pagerduty.ts";
-import { gatherChanges, type DeploysClient, type LogsClient } from "./evidence/changes.ts";
+import { gatherChanges, nextStepFor, type DeploysClient, type LogsClient } from "./evidence/changes.ts";
 import type { GitHub, PullRequestStatus } from "./changes/github.ts";
 import { draftChangeRequest, incidentFacts, issueBody, type ChangeRequest } from "./changes/cr.ts";
 import { investigate, pullRequestBody, type FixModel } from "./changes/fixer.ts";
@@ -198,8 +198,14 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
           // What changed, and what the service is logging: cited lines after the signals.
           const changes = await gatherChanges({ incident, ...(deps.observe ?? {}), nowMs: now().getTime(), budgetMs: 2_500 });
           if (changes.lines.length) {
-            briefing.sections["What is happening"] = [...(briefing.sections["What is happening"] ?? []), ...changes.lines];
+            // Right after the alert line: what changed is what people check first.
+            const [alertLine, ...rest] = briefing.sections["What is happening"] ?? [];
+            briefing.sections["What is happening"] = [...(alertLine ? [alertLine] : []), ...changes.lines, ...rest];
             briefing.sources = [...briefing.sources, ...changes.sources];
+          }
+          if (changes.suspect) {
+            briefing.nextStep = nextStepFor(changes.suspect);
+            if (changes.suspect.previous) briefing.rollback = { service: changes.suspect.service, from: changes.suspect.version, to: changes.suspect.previous };
           }
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);

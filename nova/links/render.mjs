@@ -36,9 +36,8 @@ a{color:#3b3bb8;text-decoration:none}a:hover{text-decoration:underline}
 .crumbs{max-width:1180px;margin:0 auto;padding:18px 24px 0;font-size:14px;color:var(--muted)}
 .crumbs a{color:var(--muted)}
 .wrap{max-width:1180px;margin:0 auto;padding:10px 24px 64px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:32px}
-@media(max-width:960px){.wrap{grid-template-columns:1fr}.side{order:-1}}
+@media(max-width:960px){.wrap{grid-template-columns:1fr}}
 .doc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:34px 42px;box-shadow:0 1px 2px rgba(27,26,51,.04),0 8px 28px rgba(27,26,51,.05)}
-@media(max-width:640px){.doc{padding:22px}}
 .kicker{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:#fafaff;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
 .pill.type{background:#eef0ff;border-color:#dfe2ff;color:#3b3bb8}
@@ -75,11 +74,13 @@ h1{font-size:30px;line-height:1.25;letter-spacing:-.4px;margin:4px 0 18px}
 .meta dt{color:var(--muted)}.meta dd{margin:0;font-weight:600;word-break:break-word}
 .toc{list-style:none;margin:0;padding:0;font-size:14px}.toc li{margin:4px 0}.toc a{color:#3a3960}
 .foot{max-width:1180px;margin:0 auto;padding:0 24px 40px;color:var(--muted);font-size:13px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin:10px 0 28px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:14px;margin:10px 0 28px}
 .tile{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;color:var(--ink);transition:border-color .15s,transform .15s}
 .tile:hover{border-color:#c9ccff;transform:translateY(-1px);text-decoration:none}
 .tile .t{font-weight:650;margin:6px 0 4px;line-height:1.35}.tile .s{font-size:13px;color:var(--muted)}
 .idx h2{font-size:19px;margin:26px 0 4px}
+/* Phones: last, so it wins over the rules above */
+@media(max-width:640px){.doc{padding:22px}.foot{padding-left:14px;padding-right:14px}.top .sub,.top .right{display:none}.wrap,.crumbs,.top .in{padding-left:14px;padding-right:14px}.doc table{display:block;overflow-x:auto}.side .card{position:static}h1{font-size:25px}}
 `;
 
 function shell({ title, crumbs, body, side = "" }) {

@@ -80,7 +80,7 @@ test("an opened incident is briefed once, from the evidence, and the post is rec
   const happening = field(message, "What is happening");
   assert.match(happening, /^• CheckoutTimeoutsHigh on checkout-api: .* \[Alert\]/);
   assert.match(happening, /Jobs processed by order workers fell from 5 jobs\/s to zero at 17:17 UTC .* \[Signal 1\]/);
-  assert.match(happening, /Payments p95 latency is steady/, "steady signals are shown: they rule causes out");
+  assert.match(happening, /Normal: .*payments p95 latency \(about 0\.39 s\) \[Signal 6\]/, "steady signals are shown: they rule causes out");
   assert.match(field(message, "Still open"), /not consulted/);
   assert.match(field(message, "Still open"), /The cause is not established/);
   assert.match(field(message, "Sources"), /\[Alert\] \[Grafana alert rule\]\(http/);

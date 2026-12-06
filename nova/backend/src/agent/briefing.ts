@@ -30,6 +30,10 @@ export interface Briefing {
   sections: Partial<Record<SectionHeading, string[]>>;
   stillOpen: string[];
   sources: Source[];
+  /** When a release of the alert's service looks like the trigger: what to do next, shown above the rest */
+  nextStep?: string;
+  /** The rollback the Roll back button proposes (as a change request) */
+  rollback?: { service: string; from: string; to: string };
 }
 
 const MAX_CHANGED = 4;

@@ -17,6 +17,9 @@ import {
   REST,
   Routes,
   SlashCommandBuilder,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
   ThreadAutoArchiveDuration,
   type SendableChannels,
 } from "discord.js";
@@ -46,7 +49,7 @@ export interface VoiceProviders {
 function formatTurn(turn: Turn, incident: Incident | null): string {
   const tag = incident ? `**#${incident.id}** · ` : "";
   const lines = [
-    `${tag}**Heard:** “${turn.heard || "…"}”`,
+    `${tag}**Heard:** “${turn.heard || "…"}”${heardIn(turn.heard) ? ` _(in ${heardIn(turn.heard)})_` : ""}`,
     `**Nova:** ${turn.said}${turn.interrupted ? " _(interrupted)_" : ""}`,
   ];
   if (turn.sources.length) lines.push(`-# Sources: ${turn.sources.join(" ")}`);
@@ -54,7 +57,33 @@ function formatTurn(turn: Turn, incident: Incident | null): string {
 }
 
 type Log = (message: string, fields?: Record<string, unknown>) => void;
-type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident" | "links" | "raiseChange" | "decideChange" | "fixIncident" | "pullRequestUpdates">;
+type Handlers = Pick<Pipeline, "ask" | "responderSeen" | "recordVoiceTurn" | "runbook" | "currentIncident" | "links" | "raiseChange" | "decideChange" | "fixIncident" | "pullRequestUpdates" | "resolveManually">;
+
+const SCRIPTS: [RegExp, string][] = [
+  [/[\u0D00-\u0D7F]/, "Malayalam"],
+  [/[\u0900-\u097F]/, "Hindi"],
+  [/[\u0B80-\u0BFF]/, "Tamil"],
+  [/[\u0C00-\u0C7F]/, "Telugu"],
+  [/[\u0C80-\u0CFF]/, "Kannada"],
+];
+
+/** "Malayalam" when a transcript is in an Indian script, so a mixed-language turn does not look like a glitch. */
+export function heardIn(text: string): string | null {
+  return SCRIPTS.find(([re]) => re.test(text))?.[1] ?? null;
+}
+
+/** The pull request's diagnosis, cut to its first sentences: the card is a summary; the PR has the rest. */
+export function shortDiagnosis(text: string, max = 320): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const sentences = flat.match(/[^.!?]+[.!?]+(?=\s|$)/g) ?? [];
+  let out = "";
+  for (const s of sentences) {
+    if ((out + s).length > max) break;
+    out += s;
+  }
+  return (out.trim() || `${flat.slice(0, max - 1).trimEnd()}…`);
+}
 
 /** How often Nova looks at its open pull requests on GitHub. */
 const PR_CHECK_MS = 60_000;
@@ -367,9 +396,12 @@ export class DiscordBot implements Delivery {
               {
                 title: result.title.slice(0, 256),
                 url: result.url,
-                description: result.diagnosis.slice(0, 1500),
+                description: shortDiagnosis(result.diagnosis),
                 color: 0x6366f1,
-                fields: [{ name: "Files changed", value: result.files.map((f) => "`" + f + "`").join("\n").slice(0, 1024) }],
+                fields: [
+                  { name: "Files changed", value: result.files.map((f) => "`" + f + "`").join("\n").slice(0, 1024), inline: true },
+                  { name: "Review", value: `[View the diff](${result.url}/files)\n[Full diagnosis](${result.url})`, inline: true },
+                ],
                 footer: { text: "Nova · code fix · review requested from the on-call reviewers" },
               },
             ],
@@ -453,8 +485,16 @@ export class DiscordBot implements Delivery {
 
   async post(message: MessageJson): Promise<string> {
     if (!this.channel) throw new Error("Discord bot not started");
-    const sent = await this.channel.send(message);
+    const sent = await this.channel.send(this.withVoiceButton(message));
     return sent.id;
+  }
+
+  /** Adds "Join voice" (a link to the incident voice channel) to a briefing's buttons. */
+  private withVoiceButton(message: MessageJson): MessageJson {
+    const row = message.components?.[0];
+    if (!row || !this.config.voiceChannelId || !row.components.some((b) => b.custom_id?.startsWith("inc:"))) return message;
+    const voice = { type: 2 as const, style: 5 as const, label: "Join voice", url: `https://discord.com/channels/${this.config.guildId}/${this.config.voiceChannelId}` };
+    return { ...message, components: [{ ...row, components: [...row.components, voice] }, ...message.components!.slice(1)] };
   }
 
   /** Every minute: updates the card of each code-fix pull request whose reviews or state changed. */
@@ -491,7 +531,7 @@ export class DiscordBot implements Delivery {
   async edit(messageId: string, message: MessageJson): Promise<void> {
     if (!this.channel || !("messages" in this.channel)) throw new Error("Discord bot not started");
     const existing = await this.channel.messages.fetch(messageId);
-    await existing.edit(message);
+    await existing.edit(this.withVoiceButton(message));
   }
 
   private wire(): void {
@@ -679,6 +719,58 @@ export class DiscordBot implements Delivery {
       })().catch(fail("change request button"));
     });
 
+    // The buttons under a briefing: Fix this, Roll back / Raise a CR, Resolve (Join voice is a link).
+    this.client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.isButton() || !interaction.customId.startsWith("inc:")) return;
+      (async () => {
+        const [, action, idText, ...rest] = interaction.customId.split(":");
+        const id = Number(idText);
+        const ephemeral = (content: string) => interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: NO_PINGS });
+        if (!this.isAllowed(interaction.user.id)) return void (await ephemeral("Only on-call engineers can act on an incident."));
+        if (!this.handlers) return void (await ephemeral("Nova is starting up; try again in a moment."));
+        if (action === "fix") return void (await ephemeral(this.fixIncident(`fix incident #${id}`, interaction.user.id)));
+        if (action === "rollback") {
+          const [service, from, to] = rest;
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+          const note = await this.raiseChange(`Roll back ${service} from ${from} to ${to}`, interaction.user.id);
+          return void (await interaction.editReply({ content: note, allowedMentions: NO_PINGS }));
+        }
+        if (action === "cr") {
+          const modal = new ModalBuilder()
+            .setCustomId(`incmodal:cr:${id}`)
+            .setTitle(`Change request for incident #${id}`)
+            .addComponents(
+              new ActionRowBuilder<TextInputBuilder>().addComponents(
+                new TextInputBuilder().setCustomId("change").setLabel("What should change?").setStyle(TextInputStyle.Paragraph).setPlaceholder("e.g. Raise the DB pool size to 40").setRequired(true).setMaxLength(500),
+              ),
+            );
+          return void (await interaction.showModal(modal));
+        }
+        if (action === "resolve") {
+          return void (await interaction.reply({
+            content: `Mark incident #${id} resolved? Do this when the alert's "resolved" never arrived; Nova closes the page and writes the postmortem.`,
+            components: [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`inc:resolveyes:${id}`).setLabel(`Yes, resolve #${id}`).setStyle(ButtonStyle.Success))],
+            flags: MessageFlags.Ephemeral,
+          }));
+        }
+        if (action === "resolveyes") {
+          await interaction.deferUpdate();
+          const done = await this.handlers.resolveManually(id, `marked resolved in Discord by <@${interaction.user.id}>`);
+          return void (await interaction.editReply({ content: done ? `Incident #${id} is resolved.` : `Incident #${id} is not firing any more.`, components: [] }));
+        }
+      })().catch(fail("incident button"));
+    });
+
+    this.client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.isModalSubmit() || !interaction.customId.startsWith("incmodal:cr:")) return;
+      (async () => {
+        if (!this.isAllowed(interaction.user.id)) return void (await interaction.reply({ content: "Only on-call engineers can raise change requests.", flags: MessageFlags.Ephemeral }));
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const note = await this.raiseChange(interaction.fields.getTextInputValue("change"), interaction.user.id);
+        await interaction.editReply({ content: note, allowedMentions: NO_PINGS });
+      })().catch(fail("change request form"));
+    });
+
     this.client.on(Events.Error, fail("client"));
   }
 }
@@ -688,7 +780,7 @@ export function crCard(cr: ChangeRequest, incidentId: number | null) {
   const d = cr.draft;
   const state =
     cr.status === "pending"
-      ? "Waiting for a second on-call engineer to approve."
+      ? `Waiting for approval from an on-call engineer other than <@${cr.requestedBy}>.`
       : cr.status === "filed"
         ? `Approved by <@${cr.decidedBy}> and filed: ${cr.issueUrl}`
         : cr.status === "approved"
