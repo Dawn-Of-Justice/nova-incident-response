@@ -1,6 +1,6 @@
 # The contract between `world/` and `earshot/`
 
-Version 0.5 (draft, 2026-12-06). Both people agree to this before building. A change here is a
+Version 0.6 (draft, 2026-12-06). Both people agree to this before building. A change here is a
 commit of its own, announced to the other person the same day.
 
 Six interfaces: the Google Cloud names, the vocabulary, the alert, the documents, the metrics
@@ -110,7 +110,7 @@ Body: Grafana's default webhook payload, unchanged. Earshot reads these fields:
 | `status` | `firing` opens or updates an incident, `resolved` closes it |
 | `groupKey` | **incident key**: one incident per groupKey while it is firing |
 | `alerts[].fingerprint` | one alert inside the incident; repeats update, never duplicate |
-| `alerts[].startsAt` | start of the alert window: when the rule began **firing**, about 3 minutes after the symptom began (the rule's `for`). Read it from the `firing` message only: on `resolved`, Grafana sets it to the resolve time, equal to `endsAt` |
+| `alerts[].startsAt` | start of the alert window: when the rule began **firing**, about 30 s after the symptom began (the rule's `for` is 10 s; p95 needs about 20 s to cross the threshold). Read it from the `firing` message only: on `resolved`, Grafana sets it to the resolve time, equal to `endsAt` |
 | `alerts[].labels` | must carry the labels below |
 | `alerts[].annotations` | must carry the annotations below |
 | `alerts[].values` | the numbers that crossed the threshold, by query refId: `A` the measured value, `B` the same reduced, `C` 1 when the threshold is crossed |
@@ -123,7 +123,7 @@ Every alert rule A writes **must** set:
 | label | `alertname` | `CheckoutTimeoutsHigh` |
 | label | `service` | `checkout-api` (from the table in section 1) |
 | label | `severity` | `page` |
-| annotation | `summary` | `Checkout p95 latency above 2s for 3m` |
+| annotation | `summary` | `Checkout p95 latency above 2s` |
 | annotation | `description` | one or two sentences on what is measured |
 | annotation | `runbook_id` | `rb-checkout-timeouts` (id **without** version; Earshot finds the current one) |
 
@@ -271,3 +271,6 @@ Fault names (fixed): `workers-stall`, `bad-deploy`, `db-pool-exhausted`, `paymen
 - 0.5 — the halves run on their own VMs: `<world>` is `10.160.0.2`, `<earshot>` is `10.160.0.3`
   (was localhost and `host.docker.internal`); Prometheus is published on the world's internal
   address; the webhook secret's one copy is in Secret Manager.
+- 0.6 — alert rules hold for 10 s instead of 2-3 min (demo pacing): the page reaches the webhook
+  about 40-50 s after a fault starts; `startsAt` is about 30 s after the symptom began. The
+  `summary` annotations no longer name the hold time. Fixtures keep the older text.
