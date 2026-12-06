@@ -18,7 +18,7 @@ owns the repository, `Dawn-Of-Justice`).
 | Field | Value |
 |---|---|
 | GitHub App name | `tinkerbotics-nova` (names are global; "Nova" alone is taken) |
-| Homepage URL | `https://github.com/Dawn-Of-Justice/earshot-incident-response` |
+| Homepage URL | `https://github.com/Dawn-Of-Justice/nova-incident-response` |
 | Webhook → Active | **untick** (Nova only calls GitHub; GitHub never calls Nova, which has no public address) |
 | Repository permissions | **Contents: Read and write**, **Issues: Read and write**, **Pull requests: Read and write**, Metadata: Read-only (automatic). Nothing else. |
 | Organization / account permissions | none |
