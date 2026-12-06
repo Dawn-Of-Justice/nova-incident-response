@@ -484,3 +484,12 @@ login, admin pages or other dashboards are reachable from the internet.
 Note: Grafana allows anonymous Viewer access (it used to be reachable only by tunnel), so on the
 internal network every dashboard is readable without a login. That's fine inside the VPC, but
 the link service must keep letting through only the public dashboard paths, as it does now.
+
+### TinkerCart moved to its own repository, 2026-12-06
+
+`world/` is now **[Dawn-Of-Justice/tinkercart](https://github.com/Dawn-Of-Justice/tinkercart)**
+(public, full history), and this repository has only Nova in it. Everything for Surya about the
+move (what to do on the laptop and the world VM, the compose project name, the moved runbooks
+PR) is in **[tinkercart's docs/handoff.md](https://github.com/Dawn-Of-Justice/tinkercart/blob/main/docs/handoff.md)**.
+The contract and `fixtures/` stay here. Nova gets read and write access to the new repository
+through a GitHub App: [docs/github-app.md](github-app.md).

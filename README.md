@@ -20,7 +20,8 @@ Built by team **TinkerBotics** for the *Build with Google Gemini* hackathon (pro
 The demo runs against **TinkerCart**, a small online shop we built to break on purpose: a real
 checkout API, order queue, workers, database and payment provider, with Prometheus, Grafana,
 alert rules and a written history: past incidents, runbooks (one of them superseded) and an
-ownership page.
+ownership page. TinkerCart has its own repository:
+**[Dawn-Of-Justice/tinkercart](https://github.com/Dawn-Of-Justice/tinkercart)**.
 
 1. **A fault starts.** We stall TinkerCart's order workers. Orders pile up; checkout starts
    timing out. Nobody is told anything yet, just like real life.
@@ -58,7 +59,7 @@ direct message.
 
 ```mermaid
 flowchart LR
-  subgraph world["world/: TinkerCart (the system that breaks)"]
+  subgraph world["TinkerCart: the system that breaks (its own repository)"]
     shop["checkout-api, order queue,<br/>workers, payments, Postgres"]
     prom["Prometheus"]
     graf["Grafana alert rules"]
@@ -131,7 +132,7 @@ non-Google services, used where Google has no equivalent (team chat, phone pagin
 | Name | What it is | Where you see it |
 |---|---|---|
 | **Nova** | Everything we built: the assistant people talk to, and the system behind it (intake, evidence, the briefing agent, paging, the bot) | This repository, `nova/`, the voice call ("Nova, ..."), Discord, the dashboard |
-| **TinkerCart** | The fictional company whose shop breaks | `world/`, the corpus, alert and service names |
+| **TinkerCart** | The fictional company whose shop breaks | [its own repository](https://github.com/Dawn-Of-Justice/tinkercart), the corpus, alert and service names |
 | **TinkerBotics** | Our team | — |
 
 The project began as **Earshot**; Nova is its name now. Nova is also the call word in the voice
@@ -153,18 +154,13 @@ Conventions inside the project:
 - **Nova's own source tags** are `[Alert]` and `[Signal 1]` to `[Signal 6]`.
 - **Cloud resources** start with `earshot-` (`earshot-server`, `earshot-data`,
   `earshot-grafana-webhook-secret`, see above); world resources with `tinkercart-`.
-- **Branches** are `nova/...` (older ones `earshot/...`) and `world/...`, merged to `main`
-  at each joint run.
+- **Branches** are `nova/...` (older ones `earshot/...`), merged to `main`.
 
 ---
 
 ## Repository layout
 
 ```
-world/                 TinkerCart: the shop, Prometheus, Grafana, faults, and its written history
-  shop/                checkout-api, order workers, payments simulator, load generator
-  grafana/, prometheus/  dashboards, alert rules, contact points
-  corpus/              past incidents, runbooks and ownership, and the tools that upload them
 nova/
   backend/             Nova itself: Node + TypeScript, no build step, SQLite
     src/intake/        signed webhook, incident store, retrying job queue
@@ -207,15 +203,15 @@ Adding the Discord, Google Cloud and PagerDuty settings from `.env.example` turn
 voice, the briefing agent and paging; [nova/backend/README.md](nova/backend/README.md)
 has the details.
 
-**The world** (Docker):
+**TinkerCart** (Docker), from [its repository](https://github.com/Dawn-Of-Justice/tinkercart):
 
 ```sh
-cd world
+git clone https://github.com/Dawn-Of-Justice/tinkercart.git && cd tinkercart
 cp .env.example .env              # random values
 docker compose up -d --build      # the shop, Prometheus on :9090, Grafana on :3000
 ```
 
-[world/README.md](world/README.md) shows how to start and stop faults and how alerts are routed.
+Its README shows how to start and stop the five faults and how alerts are routed.
 
 **Production** runs on Compute Engine: one command builds the image in Cloud Build and rolls it
 onto the VM ([nova/backend/deploy/README.md](nova/backend/deploy/README.md)).
@@ -230,7 +226,8 @@ and text questions, the runbook walkthrough, links posted on request, and the dr
 
 Not finished:
 
-- **"What changed?"** needs the world's deploy log API, not built yet.
+- **"What changed?"**: TinkerCart now serves its deploy history (`GET /deploys`); Nova does not
+  use it yet.
 - **The ADK agent** (`nova/agent-adk/`) is built and tested locally but not deployed: Google
   documents that registered ADK agents may not be callable through `streamAssist`, so the
   briefing agent runs on Gemini Enterprise's own assistant.
@@ -242,8 +239,8 @@ Not finished:
 ## Further reading
 
 - [docs/contract.md](docs/contract.md): what the two halves agree on
-- [docs/person-b-nova.md](docs/person-b-nova.md) and
-  [docs/person-a-world.md](docs/person-a-world.md): the plan for each half
+- [docs/person-b-nova.md](docs/person-b-nova.md): the plan for Nova (TinkerCart's is
+  [in its repository](https://github.com/Dawn-Of-Justice/tinkercart/blob/main/docs/brief.md))
 - [docs/research/](docs/research/): what we looked up, with sources (Gemini Enterprise, voice,
   Grafana and Prometheus, incident practice, the hackathon rules)
 - [docs/open-questions.md](docs/open-questions.md) and [docs/handoff.md](docs/handoff.md): the

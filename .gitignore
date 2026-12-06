@@ -13,13 +13,8 @@ models/
 *service-account*.json
 *credentials*.json
 application_default_credentials.json
-# Monitoring data
-world/**/prometheus-data/
-world/**/grafana-data/
 .DS_Store
 Thumbs.db
-# Request catcher output
-world/caught/
 
 # Agent worktrees (local only)
 .claude/worktrees/
