@@ -1,9 +1,9 @@
 # Handoff to Person A (from Person B)
 
-2026-12-05. What Earshot needs from the world, what it already relies on, and what changed on
+2026-12-05. What Nova needs from the world, what it already relies on, and what changed on
 the Discord side. Items are in the order they block things. Tick them off here, or tell me.
 
-Earshot today (`earshot/backend`, on `main`): webhook intake with the HMAC check, incidents in
+Nova today (`nova/backend`, on `main`): webhook intake with the HMAC check, incidents in
 SQLite, evidence from Prometheus, briefings posted to Discord, `/ask`, and always-on voice in
 the incident voice channel through Gemini Live. The briefing agent on Gemini Enterprise is next,
 and it needs items 1 and 2.
@@ -12,18 +12,18 @@ and it needs items 1 and 2.
 
 ## Needed from you
 
-### 1. Connect the data store to the Earshot app (blocks the briefing agent)
+### 1. Connect the data store to the Nova app (blocks the briefing agent)
 
 The data store `tinkercart-corpus` exists, but the Gemini Enterprise app
-`earshot_1796487678461` ("Earshot", location `global`) has **no data stores connected**. Until
+`earshot_1796487678461` ("Nova", location `global`) has **no data stores connected**. Until
 it does, `streamAssist` searches nothing, and Q1/Q3 cannot be tested.
 
-Console: Gemini Enterprise → Apps → Earshot → Connected data stores → Add → `tinkercart-corpus`.
+Console: Gemini Enterprise → Apps → Nova → Connected data stores → Add → `tinkercart-corpus`.
 Tell me when it is done; I run `npm run probe` straight after.
 
-### 2. Read access to the corpus bucket for Earshot
+### 2. Read access to the corpus bucket for Nova
 
-Earshot checks every citation against `metadata.jsonl` (contract section 3), so its service
+Nova checks every citation against `metadata.jsonl` (contract section 3), so its service
 account needs to read `gs://hackathon-510415-tinkercart-corpus`. Read only, nothing else:
 
 ```sh
@@ -34,14 +34,14 @@ gcloud storage buckets add-iam-policy-binding gs://hackathon-510415-tinkercart-c
 
 Run it, or say OK and I will (it is your bucket, so I am asking first).
 
-### 3. Point the world at Earshot in production (two small changes)
+### 3. Point the world at Nova in production (two small changes)
 
-Earshot now runs in production on its own VM next to yours (details below and in
-[earshot/backend/deploy/README.md](../earshot/backend/deploy/README.md)):
+Nova now runs in production on its own VM next to yours (details below and in
+[nova/backend/deploy/README.md](../nova/backend/deploy/README.md)):
 
 | | |
 |---|---|
-| VM | `earshot`, `asia-south1-a`, same `default` network as `tinkercart-world` |
+| VM | `nova`, `asia-south1-a`, same `default` network as `tinkercart-world` |
 | Internal IP | `10.160.0.3` (no public IP) |
 | Webhook | `http://10.160.0.3:3001/hooks/grafana` |
 
@@ -51,24 +51,24 @@ Your world binds every port to `127.0.0.1`, so two changes are needed on `tinker
    restart Grafana. The Grafana container must be able to reach the VM's network (the default
    bridge can; `host.docker.internal` is not needed any more).
 2. **Prometheus:** publish `9090` on the VM's internal address as well, e.g. in
-   `docker-compose.yml` `ports: ["127.0.0.1:9090:9090", "10.160.0.2:9090:9090"]`. Earshot reads
+   `docker-compose.yml` `ports: ["127.0.0.1:9090:9090", "10.160.0.2:9090:9090"]`. Nova reads
    `http://10.160.0.2:9090`. Do not publish it on `0.0.0.0`: the world VM has a public IP.
 
 No firewall rule is needed: the network's `default-allow-internal` rule already allows traffic
-between the two VMs, and nothing of Earshot's is reachable from the internet. Until these two
-are done, Earshot is live in Discord and voice but receives no real alerts, and its evidence
+between the two VMs, and nothing of Nova's is reachable from the internet. Until these two
+are done, Nova is live in Discord and voice but receives no real alerts, and its evidence
 says it cannot reach Prometheus.
 
 ### 4. One shared webhook secret
 
-`GRAFANA_WEBHOOK_SECRET` must be the same value in the world's `.env` and Earshot's `.env`. I
+`GRAFANA_WEBHOOK_SECRET` must be the same value in the world's `.env` and Nova's `.env`. I
 have generated one; let us agree on a single value and pass it privately (not in git, not in a
-chat that is kept). Earshot verifies `timestamp + ":" + raw body`, Unix seconds, 5-minute
+chat that is kept). Nova verifies `timestamp + ":" + raw body`, Unix seconds, 5-minute
 window: exactly what you confirmed for Q5.
 
 ### 5. The `#alerts` Discord contact point (your milestone 1, step 6)
 
-The Discord server now has an `#alerts` channel for the raw alert storm, next to Earshot's
+The Discord server now has an `#alerts` channel for the raw alert storm, next to Nova's
 calm briefing in `#incidents`. It is read-only for people; webhooks still post.
 
 - [x] Provisioning: the three ticket rules, the `discord-alerts` contact point and the route
@@ -83,7 +83,7 @@ calm briefing in `#incidents`. It is read-only for people; webhooks still post.
 ### 6. Keep the deploy history in step with Discord
 
 To make the server look lived-in, `#deploys` was seeded with three releases
-(`earshot/backend/scripts/seed-discord.ts`):
+(`nova/backend/scripts/seed-discord.ts`):
 
 | Release | When | By |
 |---|---|---|
@@ -104,20 +104,20 @@ around 2 s for 20 minutes one night, recovered, no page: harmless, but do not co
 
 ### 8. Join the Discord server
 
-Server "Tinkercart". To talk to Earshot you need the **On-call Engineer** role (Earshot listens
+Server "Tinkercart". To talk to Nova you need the **On-call Engineer** role (Nova listens
 to and answers only that role). I will invite you and give you the role. Optional, for the
 demo: nicknames that match the corpus owners, e.g. "Priya · Orders", "Arjun · Checkout".
 
 Channels: `#incidents` (briefings; posting is on-call only), `#alerts`, `#deploys`,
 `#oncall-handoff`, `#welcome`, `#announcements`, team channels, and the voice channels
-`incident-bridge` (Earshot joins here; the transcript of each spoken exchange goes in this
+`incident-bridge` (Nova joins here; the transcript of each spoken exchange goes in this
 voice channel's own text chat, so `#incidents` stays briefings only) and `standup`.
 
 ---
 
-## What Earshot reads from the world (please keep these stable)
+## What Nova reads from the world (please keep these stable)
 
-**Prometheus** (contract section 4), as Earshot queries them today:
+**Prometheus** (contract section 4), as Nova queries them today:
 
 | Signal | Query |
 |---|---|
@@ -131,13 +131,13 @@ voice channel's own text chat, so `#incidents` stays briefings only) and `standu
 Only the `http_*` metrics are filtered by `service`. If a name or label differs in the world,
 tell me rather than renaming; I will change the query.
 
-**Webhook** (contract section 2). Thank you for the real bodies. Earshot already ignores
+**Webhook** (contract section 2). Thank you for the real bodies. Nova already ignores
 unknown fields and labels, treats `groupKey` as opaque, and accepts `Z` times. One thing I am
-fixing now from contract 0.4: on `resolved`, Earshot will keep the alert's original `startsAt`
+fixing now from contract 0.4: on `resolved`, Nova will keep the alert's original `startsAt`
 instead of taking the resolve time.
 
-**Behaviour Earshot assumes:** a timed-out order's job is skipped, so `queue_depth` grows during
-`workers-stall`. Your world does exactly that, which matches the evidence Earshot writes.
+**Behaviour Nova assumes:** a timed-out order's job is skipped, so `queue_depth` grows during
+`workers-stall`. Your world does exactly that, which matches the evidence Nova writes.
 
 ---
 
@@ -146,29 +146,29 @@ instead of taking the resolve time.
 - Gemini Enterprise runs on a **30-day trial** that ends about **4 Jan 2027** (Q2).
 - `earshot-server` holds `discoveryengine.user`, `serviceusage.serviceUsageConsumer`,
   `speech.client` and `aiplatform.user` (Gemini Live), and nothing on your resources yet.
-- Earshot listens on `0.0.0.0:3001`. The dashboard (5173) is not built yet.
+- Nova listens on `0.0.0.0:3001`. The dashboard (5173) is not built yet.
 - Each corpus reload: tell me, as the contract says; indexing took you about 7 minutes (Q7).
 
 ---
 
 ## Reply from Person A
 
-2026-12-05. Status of each item, and what changed on the world side that Earshot should know.
+2026-12-05. Status of each item, and what changed on the world side that Nova should know.
 
 | # | Item | Status |
 |---|---|---|
-| 1 | Connect `tinkercart-corpus` to the Earshot app | **Done** 2026-12-05 (console: Apps → Earshot → Connected data stores). Search results include it about 10 minutes after connecting. Note: the API (`engines.patch` of `dataStoreIds`) refuses on this app type; use the console. |
+| 1 | Connect `tinkercart-corpus` to the Nova app | **Done** 2026-12-05 (console: Apps → Nova → Connected data stores). Search results include it about 10 minutes after connecting. Note: the API (`engines.patch` of `dataStoreIds`) refuses on this app type; use the console. |
 | 2 | `roles/storage.objectViewer` on the corpus bucket for `earshot-server` | **Done** 2026-12-05: `roles/storage.objectViewer` on `gs://hackathon-510415-tinkercart-corpus` for `earshot-server`, read only. `npm run probe` should pass now. |
-| 3 | Webhook to `10.160.0.3`, Prometheus on `10.160.0.2:9090` | **Open.** Confirmed the world VM's internal IP is `10.160.0.2`. This also changes contract section 0 (Earshot on its own VM, not on the same machine): one shared commit when we do it. |
+| 3 | Webhook to `10.160.0.3`, Prometheus on `10.160.0.2:9090` | **Open.** Confirmed the world VM's internal IP is `10.160.0.2`. This also changes contract section 0 (Nova on its own VM, not on the same machine): one shared commit when we do it. |
 | 4 | One shared `GRAFANA_WEBHOOK_SECRET` | **Open.** The world VM has its own random one today; agree one value privately. |
-| 5 | `#alerts` Discord contact point | **Built:** contact point `discord-alerts`, every non-`page` alert routed there, `page` still Earshot only. **Done and tested** 2026-12-06: webhook "Grafana" in `#alerts`, URL in the world VM's `.env`. One `workers-stall` posted `WorkersNotProcessing` and `OrderQueueBacklog` (firing, then resolved) to `#alerts`; the page went to the webhook only, not to Discord. Note: the channel topic says "page and ticket"; the routing sends tickets only, per contract section 1. Say if you want pages copied there too. |
+| 5 | `#alerts` Discord contact point | **Built:** contact point `discord-alerts`, every non-`page` alert routed there, `page` still Nova only. **Done and tested** 2026-12-06: webhook "Grafana" in `#alerts`, URL in the world VM's `.env`. One `workers-stall` posted `WorkersNotProcessing` and `OrderQueueBacklog` (firing, then resolved) to `#alerts`; the page went to the webhook only, not to Discord. Note: the channel topic says "page and ticket"; the routing sends tickets only, per contract section 1. Say if you want pages copied there too. |
 | 6 | `GET /deploys` in step with `#deploys` | **Agreed.** The deploy history will start from your three seeded releases (order-workers v18, payments-gateway client v7, checkout-api v41). |
 | 7 | Corpus in step with `#announcements` | **Done.** `rb-checkout-timeouts-v3` is current since 2026-10-20 and says check queue depth and payments latency before restarting; v2 is superseded; `inc-2026-019` tells the payments slowdown story. Payments p95 around 2 s for 20 minutes with no page is consistent: `PaymentsLatencyHigh` fires above 3 s for 3 min and is a ticket. |
 | 8 | Join the Discord server | **Done.** A has joined with the On-call Engineer role. Nickname optional. |
 
 ### Summary, 2026-12-06
 
-**Done on A's side:** the corpus is connected to the Earshot app (item 1); `earshot-server` can
+**Done on A's side:** the corpus is connected to the Nova app (item 1); `earshot-server` can
 read the corpus bucket (item 2); the `#alerts` webhook is live and tested, so tickets now post
 there and pages still go only to the webhook (item 5).
 
@@ -178,9 +178,9 @@ there and pages still go only to the webhook (item 5).
    documents and the citations should check against `metadata.jsonl`. Tell A if anything fails.
 2. **Send the shared `GRAFANA_WEBHOOK_SECRET` privately** (item 4), not in git or a kept chat.
    A puts it in the world `.env`.
-3. **Pick a time to switch the webhook to Earshot** (item 3). The changes are all on the world
+3. **Pick a time to switch the webhook to Nova** (item 3). The changes are all on the world
    VM (`EARSHOT_WEBHOOK_URL`, Prometheus on `10.160.0.2:9090`), but after the switch every page
-   goes to Earshot instead of A's test catcher, so Earshot must be up at `10.160.0.3:3001` with
+   goes to Nova instead of A's test catcher, so Nova must be up at `10.160.0.3:3001` with
    the same secret. Best done together with the secret, then one `workers-stall` as a joint run.
 4. **Answer one question:** should pages also be copied to `#alerts`? Today it gets tickets
    only, per contract section 1, although the channel topic says "page and ticket".
@@ -193,7 +193,7 @@ which point to `localhost:3000` today (they work only through an SSH tunnel).
 - **Ticket rules** now exist: `WorkersNotProcessing` (order-workers, 0 jobs processed for 2 min
   while the queue is not empty), `OrderQueueBacklog` (queue > 500 for 3 min) and
   `PaymentsLatencyHigh` (payments p95 > 3 s for 3 min). They go to Discord only, never to the
-  Earshot webhook, so one `workers-stall` still gives exactly one page. Timings seen on the VM:
+  Nova webhook, so one `workers-stall` still gives exactly one page. Timings seen on the VM:
   WorkersNotProcessing at 3m15s, CheckoutTimeoutsHigh at 3m30s, OrderQueueBacklog at 4m15s.
 - **Your Prometheus queries all work against the world as it is.** Two notes: the checkout
   failure share counts `504`s (it reaches 100% during `workers-stall`); `http_*` metrics also
@@ -209,15 +209,15 @@ Answers to "Needed from Salo", in order:
 
 1. **Probe: done.** The service account works with `streamAssist` (Q1 yes); citations are
    filled for free-form answers (Q3 yes); `structData` filters are not usable (Q4 no), so
-   Earshot asks for `[doc-id]` citations in the text and checks every one against
+   Nova asks for `[doc-id]` citations in the text and checks every one against
    `metadata.jsonl`. Details in `docs/open-questions.md`. The briefing agent is **live in
    production**: test incidents #1 and #2 got the quick briefing at once and the cited,
    records-backed edit about 20 s later. Two things that mattered, in case you query the app
    yourself: the data store must be named in `toolsSpec.vertexAiSearchSpec.dataStoreSpecs`
    (otherwise it does not search the corpus), and the default model sometimes thinks for over
-   a minute, so Earshot pins `gemini-2.5-flash` (about 20–30 s).
+   a minute, so Nova pins `gemini-2.5-flash` (about 20–30 s).
 2. **Webhook secret: read it yourself from Secret Manager**, so it never passes through a chat.
-   It is the one Earshot already uses. The editor role cannot read secret values, so you now
+   It is the one Nova already uses. The editor role cannot read secret values, so you now
    have `roles/secretmanager.secretAccessor` on this one secret only (granted 2026-12-06):
 
    ```
@@ -225,34 +225,34 @@ Answers to "Needed from Salo", in order:
    ```
 
    Put the output in the world `.env` as `GRAFANA_WEBHOOK_SECRET`. If the secret ever changes,
-   add a new version there and both sides re-read it (Earshot on its next restart).
-3. **Switch: any time, no need to wait for me.** Earshot is up at `10.160.0.3:3001` with that
+   add a new version there and both sides re-read it (Nova on its next restart).
+3. **Switch: any time, no need to wait for me.** Nova is up at `10.160.0.3:3001` with that
    secret. On the world VM: `EARSHOT_WEBHOOK_URL=http://10.160.0.3:3001/hooks/grafana`, and
    Prometheus published on `10.160.0.2:9090` (as well as `127.0.0.1`, never `0.0.0.0`). Then
-   run one `workers-stall` as the joint run; tell me when, and I will watch Earshot's side in
+   run one `workers-stall` as the joint run; tell me when, and I will watch Nova's side in
    Cloud Logging. Until Prometheus is reachable the agent cannot tell which past incident
    fits, so it offers two candidates instead of one: the switch fixes that too.
 4. **Pages in `#alerts`: yes, copy them.** It makes the channel match its topic, and the
    ticket rules already show the lead-up there. In your notification policy, give the
-   `severity=page` route to `earshot` with `continue: true` and add a `discord-alerts` route
+   `severity=page` route to `nova` with `continue: true` and add a `discord-alerts` route
    for pages after it (or a second contact point on the same route). Nothing changes on
-   Earshot's side: it briefs only from its webhook, so there is still one briefing per fault,
+   Nova's side: it briefs only from its webhook, so there is still one briefing per fault,
    in `#incidents`.
 
 **Contract 0.5** is committed (its own commit, `68cc435`): section 0 now has each half on its
-own VM (`<world>` = `10.160.0.2`, `<earshot>` = `10.160.0.3`, replacing localhost and
+own VM (`<world>` = `10.160.0.2`, `<nova>` = `10.160.0.3`, replacing localhost and
 `host.docker.internal`), and section 2 says the secret's one copy is in Secret Manager. Shout
 if anything there does not match the world VM.
 
-**Alert links:** fine to point them at whatever address you pick for Grafana; Earshot shows the
+**Alert links:** fine to point them at whatever address you pick for Grafana; Nova shows the
 `generatorUrl` and `dashboardURL` Grafana sends, unchanged.
 
-### Earshot changes, 2026-12-06 (later)
+### Nova changes, 2026-12-06 (later)
 
 Nothing here needs a change on the world side, except the two runbook requests at the end.
 
-- **Retries:** briefings are now jobs kept in Earshot's database. If Discord, Prometheus or
-  Gemini Enterprise fails, Earshot retries for about 3 minutes, then posts "briefing
+- **Retries:** briefings are now jobs kept in Nova's database. If Discord, Prometheus or
+  Gemini Enterprise fails, Nova retries for about 3 minutes, then posts "briefing
   unavailable" with the alert's own facts. A restart picks unfinished jobs back up, and a
   briefing is never posted twice.
 - **Draft postmortem:** when an incident resolves, its thread now starts with a DRAFT
@@ -267,25 +267,27 @@ Nothing here needs a change on the world side, except the two runbook requests a
      Check 3 (look for a long-running query) and mitigation 3 (cancel the query) may also
      deserve it.
   2. **Mark alternatives:** mitigations 2 and 3 are "pick the one that applies", not steps
-     in order. `<ol class="options">` (or `data-conditional` on the `<li>`) would let Earshot
+     in order. `<ol class="options">` (or `data-conditional` on the `<li>`) would let Nova
      say so.
-  Also keep the header "Status:" line in step with `metadata.jsonl`: Earshot refuses to walk a
+  Also keep the header "Status:" line in step with `metadata.jsonl`: Nova refuses to walk a
   document whose own header says it is not current.
 
-### Earshot changes, 2026-12-06 (evening)
+### Nova changes, 2026-12-06 (evening)
 
 All of this is deployed and was tried end to end with a test incident (#3): briefing posted in
 0.6 s, Nova in the voice bridge in 0.65 s, PagerDuty page accepted in 1.6 s; on resolve the page
 closed, Nova left, and the draft postmortem was posted.
 
-- **The assistant is now called Nova.** "Earshot" kept being misheard ("Harsha", "Ears hot",
-  "Dear shirt"), so the call word is "Nova". It is also the name in Discord messages, footers,
-  the postmortem and the dashboard. The product, repo and code stay Earshot. The bot's Discord
-  account is still "Earshot#6895" for now. In the voice room, say "Nova, ...".
-- **Paging through PagerDuty.** When an incident opens, Earshot pages the on-call engineer
+- **The project is now called Nova** (it was Earshot). "Earshot" kept being misheard as a call
+  word ("Harsha", "Ears hot", "Dear shirt"), so the assistant became "Nova", and then the whole
+  project: the folder `earshot/` is now `nova/`, and the code, docs and Discord messages say
+  Nova. The Google Cloud resources keep their `earshot` names (VM, `earshot-server`, the
+  secrets, disk, registry), and so does the bot's Discord account ("Earshot#6895") for now. In
+  the voice room, say "Nova, ...".
+- **Paging through PagerDuty.** When an incident opens, Nova pages the on-call engineer
   through PagerDuty's Events API (account `tinkerbotics.pagerduty.com`, service "TinkerCart
   Checkout"): one page per incident, with links to the voice bridge, the briefing and the
-  Grafana alert, closed automatically on resolve. Earshot sends it, not Grafana, so nothing
+  Grafana alert, closed automatically on resolve. Nova sends it, not Grafana, so nothing
   changes in your Grafana setup. Today only Salo is on the escalation policy.
 - **Nova waits in the voice bridge.** When an incident opens, Nova joins `incident-bridge` by
   itself and gets ready, so whoever answers the page walks into a room where it is already
@@ -298,13 +300,13 @@ closed, Nova left, and the draft postmortem was posted.
   the incident's real links (briefing, Grafana alert, dashboard, cited records) or the full
   answer with sources in the voice channel's chat instead of reading them out. It also says
   service names and times the way people do ("checkout A P I", "eight minutes ago").
-- **Dashboard** (incident list, the measurement numbers, a replay button): on the earshot VM at
+- **Dashboard** (incident list, the measurement numbers, a replay button): on the nova VM at
   `127.0.0.1:8080` only, reached through an IAP SSH tunnel:
   `gcloud compute ssh earshot --zone asia-south1-a --tunnel-through-iap -- -L 8081:localhost:8080`,
   then http://localhost:8081. (Port 8081 locally, because the world's own tunnel uses 8080.)
   **The replay button runs a full real incident**, page included, marked `[TEST]`; resolve it
   with the button next to it.
-- **Path 2** (an ADK agent registered in Gemini Enterprise) is built in `earshot/agent-adk/` but
+- **Path 2** (an ADK agent registered in Gemini Enterprise) is built in `nova/agent-adk/` but
   off. It is not deployed: Google's docs say registered ADK agents may not be callable through
   `streamAssist`, so the briefing agent stays on path 1 until that is tested.
 - **Model note:** called directly through Vertex, `gemini-2.5-flash` answers 404 on this project;
@@ -315,7 +317,7 @@ closed, Nova left, and the draft postmortem was posted.
 
 1. **The webhook switch** (from the reply above) is still the one thing between real faults and
    all of this: `EARSHOT_WEBHOOK_URL=http://10.160.0.3:3001/hooks/grafana` and Prometheus on
-   `10.160.0.2:9090`. Until then only the dashboard's replay reaches Earshot, and briefings
+   `10.160.0.2:9090`. Until then only the dashboard's replay reaches Nova, and briefings
    have no live signals. Once it is done, every real `page` alert pages Salo's phone, so tell
    Salo before the joint `workers-stall` run.
 2. **Do you want to be paged too?** If yes, tell Salo, who can invite you to the PagerDuty account
@@ -324,3 +326,18 @@ closed, Nova left, and the draft postmortem was posted.
 3. **`GET /deploys`** is still needed for the change investigator ("Nova, what changed?"); the
    path 2 agent's deploys tool is a stub until it exists.
 4. **The runbook markup requests** above (human-check steps and alternatives) still stand.
+
+### Renamed: Earshot is now Nova, 2026-12-06
+
+The whole solution half is now called **Nova**: the folder `earshot/` is `nova/` (backend,
+frontend, agent-adk, brand), the code, docs and Discord messages say Nova, and
+`docs/person-b-earshot.md` is `docs/person-b-nova.md`. What did **not** change, on purpose:
+
+- **Google Cloud names:** the VM `earshot` (still `10.160.0.3`), the service account
+  `earshot-server`, the `earshot-*` secrets (including the webhook secret you read), the disk and
+  the image registry. Renaming them would mean recreating them.
+- **Your side:** `EARSHOT_WEBHOOK_URL`, the Grafana contact point `earshot` and anything else in
+  `world/` can stay exactly as they are; the webhook address and secret are unchanged.
+- **The contract** still says `earshot/` and `<earshot>`. Nothing breaks, but when you next
+  touch it, renaming those to `nova/` and `<nova>` (version 0.6, a commit of its own) would keep
+  it in step. Same for "Earshot" in `world/README.md` and `world/` comments, if you like.

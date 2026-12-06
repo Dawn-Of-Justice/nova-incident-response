@@ -1,12 +1,14 @@
-# Earshot for incident response
+<p align="center"><img src="nova/brand/banner.png" alt="Nova: the briefing before you arrive" width="680"></p>
+
+# Nova for incident response
 
 **When an alert fires at 3 a.m., the on-call engineer should not start from zero.**
 
-Earshot watches a company's alerts. The moment one fires, it pages the on-call engineer, posts
-a cited first briefing in the incident channel, and waits for them in the voice call, where its
-assistant, **Nova**, already knows what is going on: what is firing, what the metrics show,
+Nova is an incident assistant. It watches a company's alerts, and the moment one fires, it
+pages the on-call engineer, posts a cited first briefing in the incident channel, and waits for
+them in the voice call, already knowing what is going on: what is firing, what the metrics show,
 whether this happened before, what fixed it then, and what today's runbook says to check first.
-Every claim carries its source, and nothing is guessed.
+Engineers talk to it by voice or text. Every claim carries its source, and nothing is guessed.
 
 Built by team **TinkerBotics** for the *Build with Google Gemini* hackathon (problem statement
 01: a voice-powered enterprise knowledge and decision agent), on Google Cloud and Gemini.
@@ -23,8 +25,8 @@ ownership page.
 1. **A fault starts.** We stall TinkerCart's order workers. Orders pile up; checkout starts
    timing out. Nobody is told anything yet, just like real life.
 2. **Grafana fires the page** (`CheckoutTimeoutsHigh` on `checkout-api`) about three and a half
-   minutes later, and sends it to Earshot over a signed webhook.
-3. **Within two seconds, Earshot:**
+   minutes later, and sends it to Nova over a signed webhook.
+3. **Within two seconds, Nova:**
    - **pages the on-call engineer through PagerDuty**: the phone rings, and the page links
      straight to the voice bridge;
    - **posts a briefing in `#incidents`** built from the alert and six live metrics: which
@@ -64,7 +66,7 @@ flowchart LR
     shop --> prom --> graf
   end
 
-  subgraph earshot["earshot/: Earshot (the solution)"]
+  subgraph nova["nova/: Nova (the solution)"]
     intake["Signed webhook,<br/>incident store, retry queue"]
     evidence["Evidence:<br/>six live signals"]
     agent["Briefing agent"]
@@ -93,7 +95,7 @@ flowchart LR
 
 **The rules the agent is held to**, checked in code after Gemini answers:
 
-- Every sentence has a source: a document in TinkerCart's records, or a tag Earshot attached to
+- Every sentence has a source: a document in TinkerCart's records, or a tag Nova attached to
   an alert fact or metric. Unsourced sentences are removed or moved to *Still open*.
 - Every cited document must exist in the corpus index; invented ids are dropped.
 - *First check now* must come from a runbook whose status is **current**. A superseded runbook
@@ -107,14 +109,14 @@ off by talking over it.
 
 ### Google services used
 
-| Service | What Earshot uses it for |
+| Service | What Nova uses it for |
 |---|---|
 | **Gemini Enterprise** (`streamAssist`) | The briefing agent: searches TinkerCart's incident records and runbooks, with citations |
 | **Vertex AI Search** data store | TinkerCart's records, indexed with metadata (document type, status, owner) |
 | **Gemini Live API** (`gemini-3.8-live`) | Nova: always-on voice with tool calls, barge-in, proactive audio, transcripts |
 | **Gemini 3.5 Flash** (Vertex AI) | Suggested follow-ups in the draft postmortem, validated against the timeline |
 | **Speech-to-Text v2 / Text-to-Speech** | The push-to-talk fallback (`/listen`) |
-| **Compute Engine** | Earshot and the world each on a small VM; Earshot has no public IP |
+| **Compute Engine** | Nova and the world each on a small VM; Nova has no public IP |
 | **Cloud Build, Artifact Registry** | Container builds and releases |
 | **Secret Manager** | The Discord token, webhook secret and PagerDuty key; never in files or git |
 | **Cloud Logging, Cloud NAT, Cloud Storage** | Structured logs, outbound traffic, the corpus and its index |
@@ -128,13 +130,16 @@ non-Google services, used where Google has no equivalent (team chat, phone pagin
 
 | Name | What it is | Where you see it |
 |---|---|---|
-| **Earshot** | The system: intake, evidence, the briefing agent, paging, the bot | This repository, `earshot/`, the VM, the service account, the container image, log lines |
-| **Nova** | The assistant people talk to | The voice call ("Nova, ..."), chat replies, briefings and reports in Discord, the dashboard |
+| **Nova** | Everything we built: the assistant people talk to, and the system behind it (intake, evidence, the briefing agent, paging, the bot) | This repository, `nova/`, the voice call ("Nova, ..."), Discord, the dashboard |
 | **TinkerCart** | The fictional company whose shop breaks | `world/`, the corpus, alert and service names |
 | **TinkerBotics** | Our team | — |
 
-Nova is the call word because it is short, common and transcribed the same way across accents
-and languages; "Earshot" was often misheard. Nova still answers to "Earshot".
+The project began as **Earshot**; Nova is its name now. Nova is also the call word in the voice
+call, because it is short, common and transcribed the same way across accents and languages.
+The old name survives in two places on purpose: the Google Cloud resources created under it (the
+VM `earshot`, the service account `earshot-server`, the `earshot-*` secrets, disk and image
+registry), which would have to be recreated to rename, and the database file. Nova still answers
+to "Earshot" when spoken to.
 
 Conventions inside the project:
 
@@ -145,10 +150,11 @@ Conventions inside the project:
 - **Records** have stable ids: incidents `inc-YYYY-NNN` (`inc-2026-014`), runbooks
   `rb-<topic>-v<N>` (`rb-checkout-timeouts-v3`), and ownership `own-services`. The id is how
   briefings cite them, in square brackets.
-- **Earshot's own source tags** are `[Alert]` and `[Signal 1]` to `[Signal 6]`.
+- **Nova's own source tags** are `[Alert]` and `[Signal 1]` to `[Signal 6]`.
 - **Cloud resources** start with `earshot-` (`earshot-server`, `earshot-data`,
-  `earshot-grafana-webhook-secret`); world resources with `tinkercart-`.
-- **Branches** are `earshot/...` and `world/...`, merged to `main` at each joint run.
+  `earshot-grafana-webhook-secret`, see above); world resources with `tinkercart-`.
+- **Branches** are `nova/...` (older ones `earshot/...`) and `world/...`, merged to `main`
+  at each joint run.
 
 ---
 
@@ -159,8 +165,8 @@ world/                 TinkerCart: the shop, Prometheus, Grafana, faults, and it
   shop/                checkout-api, order workers, payments simulator, load generator
   grafana/, prometheus/  dashboards, alert rules, contact points
   corpus/              past incidents, runbooks and ownership, and the tools that upload them
-earshot/
-  backend/             Earshot itself: Node + TypeScript, no build step, SQLite
+nova/
+  backend/             Nova itself: Node + TypeScript, no build step, SQLite
     src/intake/        signed webhook, incident store, retrying job queue
     src/evidence/      Prometheus queries, six signals summarised
     src/agent/         Gemini Enterprise client, citation checks, runbooks, postmortem
@@ -183,13 +189,13 @@ metric names, and the addresses. Each half runs without the other.
 
 ## Run it yourself
 
-**Earshot alone, with no cloud accounts** (Node 24 or later):
+**Nova alone, with no cloud accounts** (Node 24 or later):
 
 ```sh
-cd earshot/backend
+cd nova/backend
 npm install
 cp .env.example .env              # set GRAFANA_WEBHOOK_SECRET to any random value
-npm start                         # terminal 1: Earshot on :3001, prints briefings instead of posting
+npm start                         # terminal 1: Nova on :3001, prints briefings instead of posting
 npm run fake-prometheus -- workers-stall          # terminal 2: plays a stalled-workers fault
 npm run send -- alert-firing.json --now           # terminal 3: Grafana's page; a briefing appears
 npm run send -- alert-resolved.json --now         # resolved
@@ -198,7 +204,7 @@ npm test                          # 220 tests, no network
 
 Start `npm start` with `PROMETHEUS_URL=http://localhost:9090` to read the fake Prometheus.
 Adding the Discord, Google Cloud and PagerDuty settings from `.env.example` turns on posting,
-voice, the briefing agent and paging; [earshot/backend/README.md](earshot/backend/README.md)
+voice, the briefing agent and paging; [nova/backend/README.md](nova/backend/README.md)
 has the details.
 
 **The world** (Docker):
@@ -212,7 +218,7 @@ docker compose up -d --build      # the shop, Prometheus on :9090, Grafana on :3
 [world/README.md](world/README.md) shows how to start and stop faults and how alerts are routed.
 
 **Production** runs on Compute Engine: one command builds the image in Cloud Build and rolls it
-onto the VM ([earshot/backend/deploy/README.md](earshot/backend/deploy/README.md)).
+onto the VM ([nova/backend/deploy/README.md](nova/backend/deploy/README.md)).
 
 ---
 
@@ -225,18 +231,18 @@ and text questions, the runbook walkthrough, links posted on request, and the dr
 Not finished:
 
 - **"What changed?"** needs the world's deploy log API, not built yet.
-- **The ADK agent** (`earshot/agent-adk/`) is built and tested locally but not deployed: Google
+- **The ADK agent** (`nova/agent-adk/`) is built and tested locally but not deployed: Google
   documents that registered ADK agents may not be callable through `streamAssist`, so the
   briefing agent runs on Gemini Enterprise's own assistant.
 - **Discord direct messages are not a pager.** Paging goes through PagerDuty; the demo account
   is a trial.
-- **The measurement baseline** (time to first check without Earshot) has to be timed by hand
+- **The measurement baseline** (time to first check without Nova) has to be timed by hand
   and is shown as "not measured" until it is.
 
 ## Further reading
 
 - [docs/contract.md](docs/contract.md): what the two halves agree on
-- [docs/person-b-earshot.md](docs/person-b-earshot.md) and
+- [docs/person-b-nova.md](docs/person-b-nova.md) and
   [docs/person-a-world.md](docs/person-a-world.md): the plan for each half
 - [docs/research/](docs/research/): what we looked up, with sources (Gemini Enterprise, voice,
   Grafana and Prometheus, incident practice, the hackathon rules)

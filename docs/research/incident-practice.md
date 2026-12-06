@@ -37,11 +37,11 @@ data link); how did we do; action items as tickets; internal and external messag
   experts** who report in Condition / Actions / Needs form, and **liaisons**.
 - One person can hold several roles in a small incident.
 - **Handoff:** explicit, acknowledged out loud ("you are now the incident commander, okay?"),
-  with a briefing first and everyone told who leads now. Earshot's handoff feature should
+  with a briefing first and everyone told who leads now. Nova's handoff feature should
   produce exactly that briefing: state, decisions and why, owners, open checks, what was
   changed.
 
-Earshot is, in these terms, a scribe and a first-pass subject matter expert. It never takes
+Nova is, in these terms, a scribe and a first-pass subject matter expert. It never takes
 the operations role: it does not change the system.
 
 ## What a runbook entry contains
@@ -84,7 +84,7 @@ Standard usage, not defined in the sources:
 - **Time to mitigate:** failure starts → customer impact stops.
 - **Time to repair / recover:** ambiguous; say which.
 - **Ours:** alert → first *verified* check (the engineer looks at the right signal), with and
-  without Earshot; and the share of incidents where the briefing was there first.
+  without Nova; and the share of incidents where the briefing was there first.
 
 ## Failure patterns from public postmortems
 

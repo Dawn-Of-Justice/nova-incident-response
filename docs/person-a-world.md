@@ -3,7 +3,7 @@
 **Your folder:** `world/`. **You own:** the shop, its monitoring, its faults, its written
 history, and loading that history into Gemini Enterprise.
 
-**Your goal:** when someone runs `fault start workers-stall`, a real alert reaches Earshot
+**Your goal:** when someone runs `fault start workers-stall`, a real alert reaches Nova
 within a few minutes, the graphs show the real symptoms, and the corpus contains a past
 incident that looks like it, a current runbook, and an older runbook that disagrees.
 
@@ -45,9 +45,9 @@ sections below, in the "Order of work" at the end.
    not a test harness. Four cheap things do most of that:
    - **The alert storm.** Add the two `ticket` rules this fault trips (`WorkersNotProcessing`,
      `OrderQueueBacklog`) and route `severity=ticket` to a Grafana Discord contact point in
-     an `#alerts` channel. Raw red notifications pile up there while Earshot posts one calm
+     an `#alerts` channel. Raw red notifications pile up there while Nova posts one calm
      briefing in the incident channel. That contrast is the pitch. (`severity=page` still
-     goes only to the Earshot webhook.)
+     goes only to the Nova webhook.)
    - **A dashboard worth staring at.** Five panels: checkout p95, error share, queue depth,
      workers active and processed rate, payments p95. Traffic with a daily shape and jitter,
      so the lines look lived-in before the fault bends them.
@@ -87,14 +87,14 @@ Three small processes plus a database, in one `docker-compose.yml`:
 - `loadgen` — steady fake traffic (e.g. 5 orders a second with some jitter), so the graphs are alive.
 
 Each process exports the Prometheus metrics named in contract section 4. Any language is
-fine; Node keeps it the same as Earshot.
+fine; Node keeps it the same as Nova.
 
 ### A2. Monitoring
 
 - Prometheus scraping every process (port 9090).
 - Grafana (port 3000) with one "shop overview" dashboard and **alert rules**, each with the
   labels and annotations from contract section 2.
-- One contact point of type webhook → Earshot at `http://host.docker.internal:3001/hooks/grafana`
+- One contact point of type webhook → Nova at `http://host.docker.internal:3001/hooks/grafana`
   (not `localhost`, which inside the Grafana container is the container), with the HMAC
   secret and timestamp header from the contract. Provision all of it from files (`grafana/provisioning/`) so it rebuilds
   from nothing.
@@ -200,7 +200,7 @@ before a joint run.
    request catcher and compare the payload to `fixtures/alert-firing.json`.
 4. First six documents (two incidents, two runbook versions, one near-miss, the ownership
    list) loaded into the data store. Tell B.
-5. **Joint run 1:** one fault end to end with Earshot.
+5. **Joint run 1:** one fault end to end with Nova.
 6. Remaining faults, deploy history, the rest of the corpus.
 7. Drill support, scenario scripts.
 
@@ -211,9 +211,9 @@ before a joint run.
 - The real webhook payload has every field in contract section 2.
 - The corpus builds and uploads with one command, and every document's metadata validates
   against contract section 3.
-- B has never had to open a file in `world/` to make Earshot work.
+- B has never had to open a file in `world/` to make Nova work.
 
 ## What you do not touch
 
-`earshot/`, the Discord bot, prompts, the dashboard. If a briefing is wrong, look at it
+`nova/`, the Discord bot, prompts, the dashboard. If a briefing is wrong, look at it
 together: the cause is either a document (yours) or retrieval and prompting (B's).

@@ -49,7 +49,7 @@ Security settings on the contact point:
 - `group_interval` (default 5 m): a new notification only if alerts were added or resolved.
 - `repeat_interval` (default 4 h): re-send if nothing changed.
 
-So Earshot will see the same incident again: on change, and every repeat interval. Key the
+So Nova will see the same incident again: on change, and every repeat interval. Key the
 incident on `groupKey`, each alert on `fingerprint`, and treat repeats as updates.
 
 ## Alertmanager webhook (if we ever switch)
@@ -73,7 +73,7 @@ Base `/api/v1`. Input times: RFC 3339 or Unix seconds.
 - `GET /api/v1/alerts` — currently pending and firing alerts.
 - `ALERTS{alertstate="firing"}` is itself a queryable series.
 
-Useful queries for Earshot:
+Useful queries for Nova:
 
 ```
 histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service="checkout-api"}[1m])))

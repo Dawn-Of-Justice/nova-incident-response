@@ -7,7 +7,7 @@ the Hack2skill dashboard is the authority.
 ## Our entry
 
 Team TinkerBotics, PS 01 "Voice-Powered Enterprise Knowledge & Decision Agent", idea
-"Earshot for incident response".
+"Nova for incident response".
 
 ## Dates
 
@@ -56,7 +56,7 @@ briefing.
 - **Marketing licence:** worldwide, perpetual, non-exclusive, sublicensable, for promotion.
 - Ideas may be published without time limit. Recordings may be used for 10 years.
 - We warrant the work is ours and original. (Building on an existing application is allowed
-  if we hold the rights; we are writing Earshot fresh, so this does not arise.)
+  if we hold the rights; we are writing Nova fresh, so this does not arise.)
 - **No employer or client confidential code or data** — one reason the corpus is invented.
 - We indemnify the organiser against third-party IP claims.
 - Whether non-Google AI services are allowed is not stated. Keep the model path on Google.

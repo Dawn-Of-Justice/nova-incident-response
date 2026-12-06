@@ -1,6 +1,6 @@
 # Research: voice on Google Cloud
 
-Looked up 2026-12-05. Earshot captures a short spoken question as 16 kHz mono PCM and plays
+Looked up 2026-12-05. Nova captures a short spoken question as 16 kHz mono PCM and plays
 the answer into Discord as Opus. **Prices were not readable** (both pricing pages returned
 nothing to our fetch) — open question Q9.
 
@@ -47,7 +47,7 @@ trigger → capture → **Speech-to-Text** → agent → **Text-to-Speech** → 
 
 ### Where it plugs in
 
-Earshot is being written from scratch. Define two small interfaces in `earshot/backend/src/voice/`
+Nova is being written from scratch. Define two small interfaces in `nova/backend/src/voice/`
 (`transcribe(pcm) → text`, `speak(text) → opus`) and write the Google implementations behind
 them. Auth with Application Default Credentials (a service account on the server).
 

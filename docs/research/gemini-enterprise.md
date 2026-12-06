@@ -74,7 +74,7 @@ be filtered.
 
 Connectors that exist (for the pitch, not the prototype): Jira, Jira Service Management,
 Confluence, ServiceNow, Slack, PagerDuty, GitHub, GitLab, Datadog, Grafana, Notion, Teams,
-SharePoint, Google Drive and others. In production Earshot's corpus would come from these.
+SharePoint, Google Drive and others. In production Nova's corpus would come from these.
 
 ## 3. Calling it: `streamAssist`
 
@@ -182,7 +182,7 @@ Register an ADK agent:
 
 ```
 POST https://discoveryengine.googleapis.com/v1alpha/projects/PROJECT_ID/locations/global/collections/default_collection/engines/APP_ID/assistants/default_assistant/agents
-{ "displayName": "Earshot incident briefing", "description": "...",
+{ "displayName": "Nova incident briefing", "description": "...",
   "adkAgentDefinition": { "provisionedReasoningEngine": {
       "reasoningEngine": "projects/PROJECT_ID/locations/REGION/reasoningEngines/RESOURCE_ID" } } }
 ```
