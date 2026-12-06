@@ -37,7 +37,7 @@ test("deploys are told relative to the alert, newest first; none at all is said 
   const lines = deployLines(deploys, "2026-12-06T14:41:00Z", "checkout-api");
   assert.equal(lines[0], 'checkout-api v42 was deployed by arjun at 14:40 UTC, just before the alert: "Order validation moved to the new pricing rules client". [Deploy]');
   assert.match(lines[1]!, /^payments-gateway v7 was deployed at 14:20 UTC, 21 minutes before the alert \(a different service from the alert's\)\. \[Deploy\]$/);
-  assert.match(deployLines([{ id: "r", service: "checkout-api", version: "v41", at: "2026-12-06T14:50:00Z", rollback_of: "dep-checkout-api-v42" }], "2026-12-06T14:41:00Z", "checkout-api")[0]!, /rolled back to v41 .* 9 minutes after the alert/);
+  assert.match(deployLines([{ id: "r", service: "checkout-api", version: "v41", at: "2026-12-06T14:50:00Z", rollback_of: "dep-checkout-api-v42" }], "2026-12-06T14:41:00Z", "checkout-api")[0]!, /^No new releases of any service in the 2 hours before the alert, or since\. \[Deploy\]$/, "a rollback alone is not shown");
   assert.deepEqual(deployLines([], "2026-12-06T14:41:00Z", "checkout-api"), ["No deploys of any service in the 2 hours before the alert. [Deploy]"]);
 });
 

@@ -123,6 +123,9 @@ function before(aIso: string, bIso: string): string {
   return `${Math.round(s / 60)} minutes before the alert`;
 }
 
+/** A release that only undoes an earlier one ("Revert "…""). */
+const REVERT = /^revert\b/i;
+
 /** Releases of one service less than this apart are one story ("deployed, rolled back, deployed again"). */
 const CHAIN_GAP_MS = 30 * 60_000;
 
@@ -144,8 +147,11 @@ function chains(deploys: Deploy[]): Deploy[][] {
  */
 export function deployLines(deploys: Deploy[], alertStartIso: string, service: string): string[] {
   if (!deploys.length) return [`No deploys of any service in the 2 hours before the alert. [Deploy]`];
+  // Rollbacks and reverts are left out: the line is about what went out, not the back-and-forth.
+  const releases = deploys.filter((d) => !d.rollback_of && !REVERT.test(d.summary ?? ""));
+  if (!releases.length) return [`No new releases of any service in the 2 hours before the alert, or since. [Deploy]`];
   const byService = new Map<string, Deploy[]>();
-  for (const d of [...deploys].sort((a, b) => a.at.localeCompare(b.at))) byService.set(d.service, [...(byService.get(d.service) ?? []), d]);
+  for (const d of [...releases].sort((a, b) => a.at.localeCompare(b.at))) byService.set(d.service, [...(byService.get(d.service) ?? []), d]);
   const runs = [...byService.values()].flatMap(chains);
   // The alert service's latest run first (chains() lists each service's newest run first), then the rest, newest first.
   const lead = runs.find((r) => r[0]!.service === service);
@@ -154,12 +160,13 @@ export function deployLines(deploys: Deploy[], alertStartIso: string, service: s
   return runs.slice(0, 3).map((run) => {
     const last = run.at(-1)!;
     const own = last.service === service ? "" : " (a different service from the alert's)";
-    const step = (d: Deploy, withBy: boolean) => `${d.rollback_of ? `rolled back to ${d.version}` : `${d.version} was deployed`}${withBy && d.author ? ` by ${d.author}` : ""} at ${at(d.at)}`;
-    if (run.length === 1) return `${last.service} ${step(last, true)}, ${before(last.at, alertStartIso)}${own}${last.summary ? `: "${last.summary}"` : ""}. [Deploy]`;
-    const authors = [...new Set(run.map((d) => d.author).filter(Boolean))];
-    const steps = run.map((d) => step(d, false).replace(" was deployed", " deployed"));
-    const summary = [...run].reverse().find((d) => !d.rollback_of)?.summary;
-    return `${last.service}: ${steps.join(", then ")}${authors.length ? ` (by ${authors.join(", ")})` : ""}; the last ${before(last.at, alertStartIso)}${own}${summary ? `: "${summary}"` : ""}. [Deploy]`;
+    const what = last.summary ? `: "${last.summary}"` : "";
+    if (run.length === 1) return `${last.service} ${last.version} was deployed${last.author ? ` by ${last.author}` : ""} at ${at(last.at)}, ${before(last.at, alertStartIso)}${own}${what}. [Deploy]`;
+    if (run.length <= 3) {
+      const steps = run.map((d, i) => `${d.version}${i === 0 ? " deployed" : ""} at ${at(d.at)}`);
+      return `${last.service}: ${steps.join(", then ")}; the last ${before(last.at, alertStartIso)}${own}${what}. [Deploy]`;
+    }
+    return `${last.service}: ${run.length} releases between ${at(run[0]!.at)} and ${at(last.at)}; the latest, ${last.version}, ${before(last.at, alertStartIso)}${own}${what}. [Deploy]`;
   });
 }
 

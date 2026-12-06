@@ -15,14 +15,25 @@ const DEPLOYS: Deploy[] = [
 ];
 const ALERT = "2026-12-06T15:43:30Z";
 
-test("releases close together are one line, in order; other services follow", () => {
+test("releases close together are one line, without the rollbacks; other services follow", () => {
   const lines = deployLines(DEPLOYS, ALERT, "checkout-api");
   assert.equal(lines.length, 2);
   assert.equal(
     lines[0],
-    'checkout-api: v47 deployed at 15:40 UTC, then rolled back to v46 at 15:40 UTC, then v48 deployed at 15:43 UTC (by arjun); the last just before the alert: "Order validation moved to the new pricing rules client". [Deploy]',
+    'checkout-api: v47 deployed at 15:40 UTC, then v48 at 15:43 UTC; the last just before the alert: "Order validation moved to the new pricing rules client". [Deploy]',
   );
   assert.match(lines[1]!, /^payments-gateway v7 was deployed at 14:30 UTC, 74 minutes before the alert \(a different service/);
+});
+
+test("a busy afternoon is one short line: how many releases and the latest; reverts are not shown", () => {
+  const day: Deploy[] = [];
+  for (let i = 0; i < 12; i++) day.push({ id: `r${i}`, service: "checkout-api", version: `v${44 + i}`, at: `2026-12-06T16:${String(i * 2).padStart(2, "0")}:00Z`, author: "arjun", summary: `change ${i}` });
+  day.push({ id: "rb", service: "checkout-api", version: "v53", at: "2026-12-06T16:25:00Z", rollback_of: "r11", summary: "Rollback" });
+  day.push({ id: "rv", service: "checkout-api", version: "v56", at: "2026-12-06T16:26:00Z", author: "tinkerbotics-nova[bot]", summary: 'Revert "Fix pricing rules client"' });
+  const [line, ...rest] = deployLines(day, "2026-12-06T16:35:00Z", "checkout-api");
+  assert.equal(rest.length, 0);
+  assert.equal(line, 'checkout-api: 12 releases between 16:00 UTC and 16:22 UTC; the latest, v55, 13 minutes before the alert: "change 11". [Deploy]');
+  assert.doesNotMatch(line!, /revert|roll/i);
 });
 
 test("a release just before the alert is the suspect, with the version to roll back to", () => {
