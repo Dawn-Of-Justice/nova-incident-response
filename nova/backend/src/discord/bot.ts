@@ -389,7 +389,14 @@ export class DiscordBot implements Delivery {
       });
       try {
         const result = await handlers.fixIncident(request, userId, { ...this.crLinks(open?.discordMessageId ?? null), messageId: working.id });
-        if (result.kind === "pr") {
+        if (result.kind === "exists") {
+          await working.edit({
+            content: result.url
+              ? `🔧 A fix pull request${where} is already open: ${result.url}. Review it there, or close it on GitHub to ask Nova for a new one.`
+              : `🔧 Nova is already working on a fix${where}; it will be posted here.`,
+            allowedMentions: NO_PINGS,
+          });
+        } else if (result.kind === "pr") {
           await working.edit({
             content: `🔧 Nova opened a pull request${where}. **Review it on GitHub:** a person approves and merges it; Nova does not.`,
             embeds: [
@@ -728,6 +735,10 @@ export class DiscordBot implements Delivery {
         const ephemeral = (content: string) => interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: NO_PINGS });
         if (!this.isAllowed(interaction.user.id)) return void (await ephemeral("Only on-call engineers can act on an incident."));
         if (!this.handlers) return void (await ephemeral("Nova is starting up; try again in a moment."));
+        // Fix and Roll back act on the open incident: refuse if this button is from an older one.
+        if ((action === "fix" || action === "rollback") && this.handlers.currentIncident()?.id !== id) {
+          return void (await ephemeral(`Incident #${id} is no longer the open incident, so Nova will not act on it from here.`));
+        }
         if (action === "fix") return void (await ephemeral(this.fixIncident(`fix incident #${id}`, interaction.user.id)));
         if (action === "rollback") {
           const [service, from, to] = rest;

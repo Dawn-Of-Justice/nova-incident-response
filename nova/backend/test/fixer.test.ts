@@ -193,3 +193,21 @@ test("the card says approved, changes requested, merged or closed", async () => 
   assert.match(pullRequestNote(s("merged", "surya", ["salo", "surya"]), 8)!.content, /^✅ The pull request for incident #8 was \*\*merged\*\* by surya \(approved by salo, surya\)/);
   assert.match(pullRequestNote(s("closed", "salo", []), null)!.content, /closed without merging\*\* by salo/);
 });
+
+test("a second 'fix this' for the same incident gets the open pull request, not another one", async () => {
+  const store = new IncidentStore(":memory:");
+  const log: string[] = [];
+  const delivery: Delivery = { post: async () => "m1", edit: async () => {}, postInThread: async () => {} };
+  const model = scripted([
+    [{ name: "read_file", args: { path: "shop/src/pricing.js" } }],
+    [{ name: "propose_fix", args: { title: "Fall back", diagnosis: "d", files: [{ path: "shop/src/pricing.js", content: FIXED }], risk: "r", rollback: "b", verify: "v" } }],
+  ]);
+  const pipeline = createPipeline({ store, prometheus: { queryRange: async () => [] } as never, delivery, log: () => {}, changes: { github: fakeGitHub(log), fixer: { model, name: "m" } } });
+  await pipeline.onIntake(applyPayload(store, parseGrafanaPayload(fixtureJson("alert-firing.json"))));
+  const [a, b] = await Promise.all([pipeline.fixIncident("fix", "asha"), pipeline.fixIncident("fix", "ravi")]);
+  assert.equal(a.kind, "pr");
+  assert.deepEqual(b, { kind: "exists", url: "", incident: b.incident }, "while the first is working");
+  const c = await pipeline.fixIncident("fix", "ravi");
+  assert.equal(c.kind === "exists" && c.url, "https://github.com/o/tinkercart/pull/5");
+  assert.equal(log.filter((l) => l.startsWith("pr ")).length, 1);
+});

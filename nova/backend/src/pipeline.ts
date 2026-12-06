@@ -122,6 +122,7 @@ export interface Pipeline {
   fixIncident(request: string, userId: string, links?: { briefing?: string; messageId?: string }): Promise<
     | { kind: "pr"; url: string; title: string; diagnosis: string; files: string[]; incident: Incident | null; crId: number }
     | { kind: "none"; reason: string; suggestion: string; incident: Incident | null }
+    | { kind: "exists"; url: string; incident: Incident | null }
   >;
   /**
    * Looks up every open code-fix pull request on GitHub and returns the ones whose reviews or
@@ -150,6 +151,8 @@ export interface Pipeline {
 export function createPipeline(deps: PipelineDeps): Pipeline {
   const { store, prometheus, delivery, log } = deps;
   const now = deps.now ?? (() => new Date());
+  /** Incidents the code-fix agent is working on right now (one fix at a time per incident). */
+  const fixing = new Set<number>();
 
   function alertLink(incident: Incident): string {
     return store.alerts(incident.id)[0]?.generatorUrl ?? "";
@@ -534,6 +537,12 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       const fixer = deps.changes?.fixer;
       if (!github || !fixer) throw new Error("the code-fix agent is not set up (GitHub App and FIX_MODEL)");
       const incident = store.findLatestOpen();
+      // One fix pull request per incident: a second click, or a second person, gets the open one.
+      const open = incident ? store.openPullRequests().find((cr) => cr.incidentId === incident.id && cr.issueUrl) : undefined;
+      if (open?.issueUrl) return { kind: "exists", url: open.issueUrl, incident };
+      if (incident && fixing.has(incident.id)) return { kind: "exists", url: "", incident };
+      if (incident) fixing.add(incident.id);
+      try {
       const stored = incident ? store.getBriefing(incident.id) : null;
       const facts = incidentFacts(stored ? (JSON.parse(stored) as Briefing) : null).map((f) => `${f.text} ${f.source}`);
       const at = now().toISOString();
@@ -566,6 +575,9 @@ Proposed by Nova${incident ? ` for incident #${incident.id}` : ""}. Not tested b
       if (incident) store.addTurn(incident.id, { at, kind: "typed", heard: `Fix: ${request}`, said: `Pull request opened for review: ${pr.url} (${p.title})`, sources: [], interrupted: false });
       log("fix agent opened a pull request", { incidentId: incident?.id, pr: pr.url, files: p.files.map((f) => f.path) });
       return { kind: "pr", url: pr.url, title: p.title, diagnosis: p.diagnosis, files: p.files.map((f) => f.path), incident, crId: cr.id };
+      } finally {
+        if (incident) fixing.delete(incident.id);
+      }
     },
 
     async pullRequestUpdates() {

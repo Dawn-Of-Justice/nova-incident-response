@@ -182,8 +182,10 @@ export function suspectDeploy(deploys: Deploy[], alertStartIso: string, service:
 
 /** What to do next when a release looks like the trigger: roll back, or a code fix. */
 export function nextStepFor(s: Suspect): string {
-  const back = s.previous ? `roll it back to ${s.previous}` : "roll it back";
-  return `${s.service} ${s.version} went out shortly before the alert: ${back} (**Roll back** raises a change request for a second engineer to approve), or press **Fix this** for a code fix. [Deploy]`;
+  const back = s.previous
+    ? `roll it back to ${s.previous} (**Roll back to ${s.previous}** raises a change request for a second engineer to approve)`
+    : "roll it back (**Raise a CR** asks a second engineer to approve)";
+  return `${s.service} ${s.version} went out shortly before the alert: ${back}, or press **Fix this** for a code fix. [Deploy]`;
 }
 
 /** The service's most frequent errors since the alert window began. */
