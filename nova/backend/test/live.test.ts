@@ -631,3 +631,38 @@ test("a reply that finished while waiting for the verdict is played and then clo
   assert.ok(got.speechEnd >= 1, "and the reply is closed");
   assert.equal(got.turns, 1, "and recorded");
 });
+
+test("a code fix is never started on the first ask: Nova asks, and starts only on the same person's yes", async () => {
+  const gemini = new FakeGemini();
+  const started: string[] = [];
+  const clock = { t: 1_000_000 };
+  const agent = new LiveAgent(
+    { project: "p", location: "l", model: "m", voiceName: "Kore" },
+    { ask: async () => "[Alert] firing.", proposeFix: async (request) => (started.push(request), "Started.") },
+    { onAudio: () => {}, onInterrupted: () => {}, onSpeechEnd: () => {}, onTurn: () => {}, onLost: () => {} },
+    () => {},
+    gemini.connect,
+    { now: () => clock.t },
+  );
+  await agent.start();
+  const response = (i: number) => gemini.last.toolResponses[i].functionResponses[0].response;
+  const turn = async (heard: string, id: string) => {
+    agent.noteSpeaker("asha");
+    gemini.say({ serverContent: { inputTranscription: { text: heard } } });
+    gemini.say({ toolCall: { functionCalls: [{ id, name: "propose_code_fix", args: { request: "the pricing crash" } }] } });
+    await new Promise((r) => setTimeout(r, 20));
+    gemini.say({ serverContent: { modelTurn: { parts: [{ inlineData: { data: pcm([9]).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } });
+    gemini.say({ serverContent: { outputTranscription: { text: "Okay." } } });
+    gemini.say({ serverContent: { turnComplete: true } });
+  };
+  await turn("Nova, why did this happen and fix it", "f1");
+  assert.equal(started.length, 0, "the first call only asks");
+  assert.equal(response(0).needs_confirmation, true);
+  await turn("Nova, no, not now", "f2");
+  assert.equal(started.length, 0, "a no starts nothing");
+  await turn("Nova, write a fix for the pricing crash", "f3");
+  assert.equal(started.length, 0, "after a no, it asks again");
+  await turn("Nova, yes go ahead", "f4");
+  assert.deepEqual(started, ["the pricing crash"]);
+  assert.equal(response(3).started, true);
+});

@@ -104,7 +104,7 @@ What to say:
 - Never guess a cause. Say what the evidence establishes and what is still open.
 - Name sources by kind ("the alert", "the metrics"). Never read out tags like [Signal 1]; the full answer with sources is posted in the channel.
 - Never read out links, URLs, IDs, commands, queries or long numbers: they are useless when heard. When someone asks for a link (the alert, the dashboard, the runbook, a past incident), call share_in_chat with what "links". When someone asks for the details, the sources or "send me that", call share_in_chat with what "details" and their question. Then say in one short sentence that you posted it in the chat.
-- When someone asks you to fix the problem, write a fix or open a pull request, call propose_code_fix with what they want fixed; a stronger model works on it and posts the pull request in #incidents for a person to review. Say you are on it; never say it is fixed.
+- Asking for details, the cause or what happened is never a request for a fix: answer it. Only when someone clearly asks you to fix the problem, write a fix or open a pull request, call propose_code_fix with what they want fixed. The first call never starts anything: it tells you to ask them to confirm. Ask, wait for their answer, and call it again only if they said yes. Once started, a stronger model works on it and posts the pull request in #incidents for a person to review. Say you are on it; never say it is fixed.
 - When someone asks you to raise or open a change request (a CR), or asks for a change such as a rollback "as a CR", call raise_change_request with what they want changed. Then say in one sentence that it is posted for a second engineer to approve. Never claim a change was made: people make changes, you only draft the request.
 - Say times as how long ago ("eight minutes ago") or how long ("for five minutes"), never as clock times or time zones.
 - For what the runbook says to check first, get_incident_status has it. To go through the runbook step by step, use runbook_step (below).
@@ -134,7 +134,7 @@ const TOOLS: LiveConnectConfig["tools"] = [
       {
         name: "propose_code_fix",
         description:
-          "Starts an investigation of TinkerCart's code by a stronger model, which opens a pull request with a fix for a person to review (or explains why there is no code fix and raises a change request instead). It takes a minute or two and posts the result in #incidents. Use it when someone asks you to fix the problem, write a fix, or open a PR.",
+          "Starts an investigation of TinkerCart's code by a stronger model, which opens a pull request with a fix for a person to review (or explains why there is no code fix and raises a change request instead). It takes a minute or two and posts the result in #incidents. Use it only when someone clearly asks you to fix the problem, write a fix, or open a PR; never for questions about details or the cause. The first call asks for confirmation; call again only after they say yes.",
         parametersJsonSchema: {
           type: "object",
           properties: { request: { type: "string", description: "What they want fixed, in their words" } },
@@ -179,6 +179,11 @@ const TOOLS: LiveConnectConfig["tools"] = [
 ];
 
 /** The languages the responders speak, as hints to the transcriber (BCP-47). */
+/** How long an offered code fix waits for its yes. */
+const FIX_CONFIRM_MS = 90_000;
+/** An answer that turns down an offered fix (English, Malayalam, Hindi). */
+const NO = /\b(no|nope|don'?t|do not|not now|wait|stop|cancel|nahi|nahin|venda)\b|വേണ്ട|नहीं/i;
+
 export const TRANSCRIPT_LANGUAGES = ["en-IN", "ml-IN", "hi-IN", "ta-IN", "te-IN", "kn-IN"];
 /** Words the transcriber should know: the call word first, then the names used in incidents. */
 export const TRANSCRIPT_VOCABULARY = ["Nova", "Earshot", "TinkerCart", "checkout API", "order workers", "payments gateway", "runbook", "p95"];
@@ -702,11 +707,34 @@ export class LiveAgent {
     return false;
   }
 
-  /** propose_code_fix starts the code-fix agent (a minute or two); Nova says it started, not that it is done. */
+  /** A code fix Nova offered and is waiting for a yes to: from whom, in which turn, and until when. */
+  private fixOffer: { speaker: string | null | undefined; turn: TurnState; until: number; request: string } | null = null;
+
+  /**
+   * propose_code_fix starts the code-fix agent (a minute or two, and a real pull request), so it
+   * never starts on the first call: Nova asks "shall I…?" and starts only when the same person
+   * answers in a later turn without saying no. Nova says it started, not that it is done.
+   */
   private async fixCall(call: { id?: string; name?: string; args?: Record<string, unknown> }) {
     const request = typeof call.args?.request === "string" ? call.args.request.trim() : "";
     if (!this.tools.proposeFix) return { id: call.id, name: call.name, response: { error: "the code-fix agent is not set up" } };
     if (!(await this.toolAllowed(request))) return { id: call.id, name: call.name, response: { started: false, note: "That was not said to you. Do nothing and stay silent." } };
+    const offer = this.fixOffer;
+    const confirmed = offer && offer.turn !== this.turn && offer.speaker === this.turn.speaker && this.now() < offer.until;
+    if (confirmed && NO.test(this.turn.heard ?? "")) {
+      this.fixOffer = null;
+      return { id: call.id, name: call.name, response: { started: false, note: "They said no. Start nothing; say okay in a few words." } };
+    }
+    if (!confirmed) {
+      this.fixOffer = { speaker: this.turn.speaker, turn: this.turn, until: this.now() + FIX_CONFIRM_MS, request };
+      this.log("live: code fix offered, waiting for a yes");
+      return {
+        id: call.id,
+        name: call.name,
+        response: { started: false, needs_confirmation: true, note: `Nothing started. Ask in one short sentence whether they want you to write a code fix${request ? ` for: ${request}` : ""} and open a pull request for review. Wait for their answer; call propose_code_fix again only if they say yes.` },
+      };
+    }
+    this.fixOffer = null;
     try {
       const note = await this.tools.proposeFix(request || "fix the open incident", this.turn.speaker);
       this.log("live: code fix started");
