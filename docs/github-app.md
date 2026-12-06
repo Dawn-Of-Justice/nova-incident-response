@@ -63,6 +63,8 @@ GITHUB_APP_PRIVATE_KEY=sm://earshot-github-app-key
 GITHUB_REPOSITORY=Dawn-Of-Justice/tinkercart
 ```
 
+Done on 2026-12-06: App ID 6084872, installation 189690332, key in `earshot-github-app-key`
+(checked: an installation token gets contents, issues and pull requests write on tinkercart only).
 Nova's change-request feature reads these. Until it is deployed, the app simply has access and
 does nothing.
 
