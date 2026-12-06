@@ -244,6 +244,8 @@ export function saysNova(text: string): boolean {
 const FOLLOW_UP_MS = 20_000;
 /** A greeting (with an incident summary, up to about 20 s of speech) must finish within this; after it, replies are gated as usual again. */
 const GREETING_MS = 30_000;
+/** How long a reply is held waiting for the transcript of the question before deciding. */
+const GATE_WAIT_MS = 2_000;
 
 /**
  * The words that steer a runbook walkthrough, accepted without the name from the person who
@@ -440,9 +442,13 @@ export class LiveAgent {
     return this.ownerControl() || this.followUp();
   }
 
-  /** A follow-up without the name counts only from the person Nova just answered, soon after. */
+  /**
+   * A follow-up without the name: only from the person who just said "Nova" and was answered,
+   * soon after, and only when both speakers are known. Answers to follow-ups do not open a new
+   * window (see finishTurn), so two engineers talking after one answer are not taken for Nova.
+   */
   private followUp(): boolean {
-    const sameSpeaker = !this.turn.speaker || !this.lastAnswerSpeaker || this.turn.speaker === this.lastAnswerSpeaker;
+    const sameSpeaker = Boolean(this.turn.speaker && this.lastAnswerSpeaker && this.turn.speaker === this.lastAnswerSpeaker);
     return sameSpeaker && this.now() - this.lastAnswerAt < FOLLOW_UP_MS;
   }
 
@@ -455,9 +461,12 @@ export class LiveAgent {
       this.turn.held = [];
       return;
     }
-    // Nothing transcribed yet even after waiting: we cannot tell, so do not drop a real answer.
-    // The greeting always plays, even if someone started talking while it was being generated.
-    this.turn.gate = this.greeting || !this.turn.heard.trim() || this.addressed() ? "allow" : "mute";
+    // The greeting (a reply with no tool call while it is pending) always plays, even if someone
+    // started talking while it was being made. Anything else needs to be addressed to Nova; with
+    // no transcript after waiting, only Gemini's own question naming Nova counts. In production
+    // the transcript often lagged the reply, and "allow when unsure" let colleagues' talk through.
+    const greeting = this.greeting && !this.turn.tool;
+    this.turn.gate = greeting || this.addressed() ? "allow" : "mute";
     if (this.turn.gate === "allow") for (const chunk of this.turn.held) this.events.onAudio(chunk);
     else this.log("live: not addressed, muting the reply", { heard: this.turn.heard.trim().slice(0, 160) });
     this.turn.held = [];
@@ -469,8 +478,8 @@ export class LiveAgent {
     if (this.turn.gate === "allow") return this.events.onAudio(chunk);
     if (this.turn.gate === "mute") return;
     this.turn.held.push(chunk);
-    if (this.turn.heard.trim()) this.decide();
-    else this.decideTimer ??= setTimeout(() => this.decide(), DECIDE_WAIT_MS);
+    if (this.turn.heard.trim() || (this.greeting && !this.turn.tool)) this.decide();
+    else this.decideTimer ??= setTimeout(() => this.decide(), GATE_WAIT_MS);
   }
 
   private finishTurn(): void {
@@ -486,14 +495,20 @@ export class LiveAgent {
       this.log("live: muted reply was", { said: said.slice(0, 160) });
       return;
     }
-    if (this.greeting) {
+    if (this.greeting && !turn.tool) {
       // The hello: played, but not an answer to anyone (no follow-up window, not in the report).
       this.greetingUntil = 0;
       this.log("live: greeted", { said: said.slice(0, 160), ...(heard ? { heardMeanwhile: heard.slice(0, 160) } : {}) });
       return;
     }
-    this.lastAnswerAt = this.now();
-    this.lastAnswerSpeaker = turn.speaker;
+    // Only an answer to someone who said "Nova" opens the follow-up window: follow-ups do not chain.
+    if (saysNova(heard) || turn.named) {
+      this.lastAnswerAt = this.now();
+      this.lastAnswerSpeaker = turn.speaker;
+    } else {
+      // That was the one follow-up without the name: the next question needs "Nova" again.
+      this.lastAnswerAt = -Infinity;
+    }
     this.events.onTurn({ heard, said, sources: turn.sources, interrupted: turn.interrupted });
   }
 

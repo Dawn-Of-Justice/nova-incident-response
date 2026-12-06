@@ -272,6 +272,7 @@ test("Nova is the call word, in English and Indian languages", () => {
 test("a follow-up soon after an answer needs no name; much later it does", async () => {
   const { agent, gemini, got, clock } = agentWith();
   await agent.start();
+  agent.noteSpeaker("asha");
   await exchange(gemini, "Nova, is it the workers?", "Workers stopped eight minutes ago.");
   clock.t += 10_000;
   await exchange(gemini, "And what about payments?", "Payments latency is steady.");
@@ -307,17 +308,40 @@ test("if the transcript of the question is late, the reply is held briefly, then
   assert.deepEqual(got.audio.map((b) => samples(b)[0]), [1, 2], "released in order once the name is heard");
 });
 
-test("with no transcript at all, the held reply is played after a moment rather than dropped", async () => {
+test("with no transcript after waiting, a reply is muted unless Gemini's own question named Nova", async () => {
+  // In production the transcript lagged the reply, and "play when unsure" answered colleagues.
   const { agent, gemini, got } = agentWith();
   await agent.start();
   gemini.say({ serverContent: { modelTurn: { parts: [{ inlineData: { data: pcm([1]).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } });
-  await new Promise((r) => setTimeout(r, 900));
-  assert.equal(got.audio.length, 1);
+  await new Promise((r) => setTimeout(r, 2_100));
+  assert.equal(got.audio.length, 0, "unknown: muted");
+  gemini.say({ serverContent: { turnComplete: true } });
+
+  gemini.say({ toolCall: { functionCalls: [{ id: "c", name: "get_incident_status", args: { question: "Nova, is it the workers?" } }] } });
+  await tick();
+  gemini.say({ serverContent: { turnComplete: true } });
+  gemini.say({ serverContent: { modelTurn: { parts: [{ inlineData: { data: pcm([2]).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } });
+  await new Promise((r) => setTimeout(r, 2_100));
+  assert.equal(got.audio.length, 1, "named in Gemini's question: played");
+});
+
+test("colleagues talking after one answer are not taken for Nova (follow-ups do not chain)", async () => {
+  const { agent, gemini, got, clock } = agentWith();
+  await agent.start();
+  agent.noteSpeaker("asha");
+  await exchange(gemini, "Nova, is it the workers?", "Workers stopped.");
+  clock.t += 8_000;
+  await exchange(gemini, "And payments?", "Payments are steady.");
+  assert.equal(got.turns.length, 2, "one follow-up is fine");
+  clock.t += 8_000;
+  await exchange(gemini, "Did it start because it rained yesterday?", "No.");
+  assert.equal(got.turns.length, 2, "the follow-up's answer did not open another window");
 });
 
 test("barge-in: playback is told to stop, and the cut-off answer is posted as interrupted", async () => {
   const { agent, gemini, got } = agentWith();
   await agent.start();
+  gemini.say({ serverContent: { inputTranscription: { text: "Nova, what's the queue doing?" } } });
   gemini.say({ serverContent: { outputTranscription: { text: "The queue is growing and" } } });
   gemini.say({ serverContent: { interrupted: true } });
   assert.equal(got.interrupted, 1);
