@@ -6,6 +6,7 @@
 // One page per incident: the dedup key is the incident's id, so a repeat trigger updates the
 // open page instead of opening another, and the resolve closes it.
 
+import { publicUrl } from "../links.ts";
 import type { Incident, StoredAlert } from "../intake/store.ts";
 
 export const EVENTS_URL = "https://events.pagerduty.com/v2/enqueue";
@@ -31,7 +32,13 @@ export interface PagerDutyOptions {
   timeoutMs?: number;
 }
 
-export const dedupKey = (incident: Incident) => `nova-incident-${incident.id}`;
+/** Grafana's read-only public dashboard, when one is configured (its own links are private). */
+function grafanaLink(alert: StoredAlert | undefined): { href: string; text: string }[] {
+  const href = publicUrl(alert?.dashboardUrl) ?? publicUrl(alert?.generatorUrl);
+  return href ? [{ href, text: "Grafana dashboard (read-only)" }] : [];
+}
+
+export const dedupKey =(incident: Incident) => `nova-incident-${incident.id}`;
 
 const discord = (guildId: string, channelId: string, messageId?: string | null) =>
   `https://discord.com/channels/${guildId}/${channelId}${messageId ? `/${messageId}` : ""}`;
@@ -65,7 +72,7 @@ export function triggerEvent(routingKey: string, links: PagerLinks, incident: In
     links: [
       { href: discord(links.guildId, links.voiceChannelId), text: "Join the incident bridge (Nova is waiting)" },
       { href: discord(links.guildId, links.incidentChannelId, incident.discordMessageId), text: incident.discordMessageId ? "Nova's briefing" : "#incidents" },
-      ...(first?.generatorUrl ? [{ href: first.generatorUrl, text: "Grafana alert" }] : []),
+      ...grafanaLink(first),
     ],
   };
 }

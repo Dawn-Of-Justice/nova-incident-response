@@ -2,6 +2,7 @@
 // and measurement. Knows nothing about Discord: delivery is an interface, so this is tested
 // with a fake and the real bot plugs in from index.ts.
 
+import { publicUrl } from "./links.ts";
 import { fromEvidence, unavailable, type Briefing } from "./agent/briefing.ts";
 import type { MessageJson } from "./discord/format.ts";
 import { toAnswer, toMessage } from "./discord/format.ts";
@@ -92,6 +93,8 @@ export interface Pipeline {
   currentIncident(): Incident | null;
   /** The open incident's real links (alert, dashboard, records cited), for posting in chat; null if none is open. */
   links(): { incident: Incident; lines: string[] } | null;
+  /** Re-renders every posted briefing (after a format or link change); one failure does not stop the rest. */
+  redrawAll(): Promise<{ redrawn: number; failed: number }>;
   /** Keeps a spoken exchange against the open incident (for its report); null if none is open. */
   recordVoiceTurn(turn: Turn): Incident | null;
   /**
@@ -442,6 +445,22 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       return { text: toAnswer(lines), spoken: spoken.join(" ") };
     },
 
+    async redrawAll() {
+      let redrawn = 0;
+      let failed = 0;
+      for (const incident of store.list()) {
+        if (!incident.discordMessageId || !store.getBriefing(incident.id)) continue;
+        try {
+          await redraw(incident);
+          redrawn++;
+        } catch (err) {
+          failed++;
+          log("could not redraw a briefing", { incidentId: incident.id, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      return { redrawn, failed };
+    },
+
     links() {
       const incident = store.findLatestOpen();
       if (!incident) return null;
@@ -449,10 +468,15 @@ export function createPipeline(deps: PipelineDeps): Pipeline {
       const stored = store.getBriefing(incident.id);
       const briefing = stored ? (JSON.parse(stored) as Briefing) : null;
       const lines: string[] = [];
-      if (alert?.generatorUrl) lines.push(`• Grafana alert: <${alert.generatorUrl}>`);
-      if (alert?.dashboardUrl) lines.push(`• Dashboard: <${alert.dashboardUrl}>`);
+      // Only links that open from anywhere (see links.ts); Grafana's own are private.
+      const dashboard = publicUrl(alert?.dashboardUrl) ?? publicUrl(alert?.generatorUrl);
+      if (dashboard) lines.push(`• Grafana dashboard (read-only): <${dashboard}>`);
+      const seen = new Set(dashboard ? [dashboard] : []);
       for (const source of briefing?.sources ?? []) {
-        if (source.url && /^https?:\/\//.test(source.url)) lines.push(`• ${source.tag} ${source.title}: <${source.url}>`);
+        const url = publicUrl(source.url);
+        if (!url || !/^https?:\/\//.test(url) || seen.has(url)) continue;
+        seen.add(url);
+        lines.push(`• ${source.tag} ${source.title}: <${url}>`);
       }
       return { incident, lines };
     },

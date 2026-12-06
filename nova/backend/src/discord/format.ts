@@ -3,6 +3,7 @@
 //
 // Discord limits: embed title 256, description 4096, field value 1024, total 6000 characters.
 
+import { publicUrl } from "../links.ts";
 import { SECTION_HEADINGS, type Briefing } from "../agent/briefing.ts";
 import type { Incident } from "../intake/store.ts";
 import { hhmm } from "../evidence/summarise.ts";
@@ -85,7 +86,12 @@ export function toMessage(incident: Incident, briefing: Briefing, alertLink = ""
   if (briefing.sources.length) {
     fields.push({
       name: "Sources",
-      value: bullets(briefing.sources.map((s) => (s.url ? `${s.tag} [${s.title}](${s.url})` : `${s.tag} ${s.title}`))),
+      value: bullets(
+        briefing.sources.map((s) => {
+          const url = publicUrl(s.url);
+          return url ? `${s.tag} [${s.title}](${url})` : `${s.tag} ${s.title}`;
+        }),
+      ),
     });
   }
 
@@ -103,7 +109,8 @@ export function toMessage(incident: Incident, briefing: Briefing, alertLink = ""
     footer: { text: footer },
     timestamp: resolved ? incident.resolvedAt! : incident.alertReceivedAt,
   };
-  if (alertLink) embed.url = alertLink;
+  const link = publicUrl(alertLink);
+  if (link) embed.url = link;
 
   return {
     content: resolved
